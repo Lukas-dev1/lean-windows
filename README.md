@@ -1,3 +1,5 @@
+<img src="src/logo.svg" width="96" alt="">
+
 # Kalkylator
 
 A small, fast replacement for the Windows Calculator. Plain C and Win32: one ~260 KB `kalkylator.exe`, no installer, no runtime dependencies, ~2 MB of memory, starts in well under 100 ms.
