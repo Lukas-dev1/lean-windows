@@ -808,7 +808,7 @@ static LRESULT CALLBACK frameProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CREATE: {
         app.frame = h;
         HFONT f = uiFontPx(dpiScale(14));
-        app.nameBox = CreateWindowExW(0, L"EDIT", L"A1", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 0, 0, h, nullptr, app.inst, nullptr);
+        app.nameBox = CreateWindowExW(0, L"EDIT", L"A1", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 0, 0, h, (HMENU)9, app.inst, nullptr);
         app.formulaEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 0, 0, h, (HMENU)10, app.inst, nullptr);
         app.fontBox = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | CBS_DROPDOWN | CBS_SORT | CBS_AUTOHSCROLL, 0, 0, 0, 0, h, (HMENU)11, app.inst, nullptr);
         app.sizeBox = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL, 0, 0, 0, 0, h, (HMENU)12, app.inst, nullptr);
