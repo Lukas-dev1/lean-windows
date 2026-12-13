@@ -12,3 +12,7 @@ cl %FLAGS% /W4 /Fo:build\ src\docx.cpp src\rtf.cpp src\image.cpp src\editor.cpp 
 set CORE=build\docx.obj build\rtf.obj build\image.obj build\editor.obj build\miniz.obj build\pugixml.obj
 link /nologo /out:build\test.exe build\test.obj %CORE% user32.lib ole32.lib || exit /b 1
 build\test.exe || exit /b 1
+rc /nologo /fo build\skrivark.res src\skrivark.rc || exit /b 1
+cl %FLAGS% /W4 /Fo:build\ src\docops.cpp src\frame.cpp src\dialogs.cpp || exit /b 1
+link /nologo /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /OPT:REF /OPT:ICF /out:build\skrivark.exe build\docops.obj build\frame.obj build\dialogs.obj %CORE% build\skrivark.res || exit /b 1
+echo built build\skrivark.exe
