@@ -1,0 +1,158 @@
+#include <windows.h>
+#include "resource.h"
+
+IDI_APP ICON "anteckna.ico"
+1 RT_MANIFEST "anteckna.manifest"
+
+IDR_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&New\tCtrl+N", CM_NEW
+        MENUITEM "New &Window\tCtrl+Shift+N", CM_NEWWINDOW
+        MENUITEM "&Open...\tCtrl+O", CM_OPEN
+        MENUITEM "&Save\tCtrl+S", CM_SAVE
+        MENUITEM "Save &As...\tCtrl+Shift+S", CM_SAVEAS
+        MENUITEM SEPARATOR
+        MENUITEM "Page Set&up...", CM_PAGESETUP
+        MENUITEM "&Print...\tCtrl+P", CM_PRINT
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit", CM_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "&Undo\tCtrl+Z", CM_UNDO
+        MENUITEM "&Redo\tCtrl+Y", CM_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "Cu&t\tCtrl+X", CM_CUT
+        MENUITEM "&Copy\tCtrl+C", CM_COPY
+        MENUITEM "&Paste\tCtrl+V", CM_PASTE
+        MENUITEM "De&lete\tDel", CM_DELETE
+        MENUITEM SEPARATOR
+        MENUITEM "&Find...\tCtrl+F", CM_FIND
+        MENUITEM "Find &Next\tF3", CM_FINDNEXT
+        MENUITEM "Find Pre&vious\tShift+F3", CM_FINDPREV
+        MENUITEM "R&eplace...\tCtrl+H", CM_REPLACE
+        MENUITEM "&Go To...\tCtrl+G", CM_GOTO
+        MENUITEM SEPARATOR
+        MENUITEM "Select &All\tCtrl+A", CM_SELECTALL
+        MENUITEM "Time/&Date\tF5", CM_TIMEDATE
+    END
+    POPUP "F&ormat"
+    BEGIN
+        MENUITEM "&Word Wrap", CM_WORDWRAP
+        MENUITEM "&Font...", CM_FONT
+        MENUITEM SEPARATOR
+        POPUP "&Line Ending"
+        BEGIN
+            MENUITEM "&Windows (CRLF)", CM_EOL_CRLF
+            MENUITEM "&Unix (LF)", CM_EOL_LF
+            MENUITEM "&Macintosh (CR)", CM_EOL_CR
+        END
+        POPUP "&Encoding"
+        BEGIN
+            MENUITEM "UTF-&8", CM_ENC_UTF8
+            MENUITEM "UTF-8 with &BOM", CM_ENC_UTF8BOM
+            MENUITEM "UTF-16 &LE", CM_ENC_UTF16LE
+            MENUITEM "UTF-16 B&E", CM_ENC_UTF16BE
+            MENUITEM "&ANSI", CM_ENC_ANSI
+        END
+    END
+    POPUP "&View"
+    BEGIN
+        POPUP "&Zoom"
+        BEGIN
+            MENUITEM "Zoom &In\tCtrl+Plus", CM_ZOOMIN
+            MENUITEM "Zoom &Out\tCtrl+Minus", CM_ZOOMOUT
+            MENUITEM "&Restore Default Zoom\tCtrl+0", CM_ZOOMRESET
+        END
+        MENUITEM "&Status Bar", CM_STATUSBAR
+        POPUP "&Theme"
+        BEGIN
+            MENUITEM "Use &system setting", CM_THEME_SYSTEM
+            MENUITEM "&Light", CM_THEME_LIGHT
+            MENUITEM "&Dark", CM_THEME_DARK
+        END
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&About Anteckna", CM_ABOUT
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "N", CM_NEW, VIRTKEY, CONTROL
+    "N", CM_NEWWINDOW, VIRTKEY, CONTROL, SHIFT
+    "O", CM_OPEN, VIRTKEY, CONTROL
+    "S", CM_SAVE, VIRTKEY, CONTROL
+    "S", CM_SAVEAS, VIRTKEY, CONTROL, SHIFT
+    "P", CM_PRINT, VIRTKEY, CONTROL
+    "F", CM_FIND, VIRTKEY, CONTROL
+    VK_F3, CM_FINDNEXT, VIRTKEY
+    VK_F3, CM_FINDPREV, VIRTKEY, SHIFT
+    "H", CM_REPLACE, VIRTKEY, CONTROL
+    "G", CM_GOTO, VIRTKEY, CONTROL
+    VK_F5, CM_TIMEDATE, VIRTKEY
+    VK_OEM_PLUS, CM_ZOOMIN, VIRTKEY, CONTROL
+    VK_ADD, CM_ZOOMIN, VIRTKEY, CONTROL
+    VK_OEM_MINUS, CM_ZOOMOUT, VIRTKEY, CONTROL
+    VK_SUBTRACT, CM_ZOOMOUT, VIRTKEY, CONTROL
+    "0", CM_ZOOMRESET, VIRTKEY, CONTROL
+    VK_NUMPAD0, CM_ZOOMRESET, VIRTKEY, CONTROL
+END
+
+IDD_GOTO DIALOGEX 0, 0, 180, 62
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Go To Line"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "&Line number:", -1, 8, 8, 164, 8
+    EDITTEXT IDC_LINE, 8, 19, 164, 13, ES_NUMBER | ES_AUTOHSCROLL
+    DEFPUSHBUTTON "Go To", IDOK, 64, 40, 52, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 120, 40, 52, 14
+END
+
+IDD_FIND DIALOGEX 0, 0, 268, 98
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Find"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Fi&nd what:", -1, 8, 10, 52, 8
+    EDITTEXT IDC_FINDWHAT, 62, 8, 140, 13, ES_AUTOHSCROLL
+    LTEXT "Re&place with:", IDC_REPLACELABEL, 8, 28, 52, 8
+    EDITTEXT IDC_REPLACEWITH, 62, 26, 140, 13, ES_AUTOHSCROLL
+    AUTOCHECKBOX "Match &case", IDC_MATCHCASE, 8, 48, 90, 10
+    AUTOCHECKBOX "Match &whole word", IDC_WHOLEWORD, 8, 61, 90, 10
+    AUTOCHECKBOX "W&rap around", IDC_WRAP, 8, 74, 90, 10
+    GROUPBOX "Direction", IDC_DIRGROUP, 104, 44, 98, 28
+    AUTORADIOBUTTON "&Up", IDC_UP, 112, 56, 36, 10, WS_GROUP
+    AUTORADIOBUTTON "&Down", IDC_DOWN, 152, 56, 40, 10
+    DEFPUSHBUTTON "&Find Next", IDC_FINDNEXT, 208, 7, 54, 14, WS_GROUP
+    PUSHBUTTON "&Replace", IDC_REPLACE, 208, 25, 54, 14
+    PUSHBUTTON "Replace &All", IDC_REPLACEALL, 208, 43, 54, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 208, 61, 54, 14
+END
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Anteckna"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductName", "Anteckna"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "OriginalFilename", "anteckna.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
