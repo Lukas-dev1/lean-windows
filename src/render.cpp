@@ -80,12 +80,14 @@ static double toSrgb(double v) { v = std::clamp(v, 0.0, 1.0); return v <= 0.0031
 static uint32_t applyMods(uint32_t c, const std::vector<std::pair<std::string, int>> &mods, float &alpha) {
     for (auto &m : mods) {
         double v = m.second / 100000.0;
-        if (m.first == "lumMod" || m.first == "lumOff" || m.first == "satMod" || m.first == "hueOff") {
+        if (m.first == "lumMod" || m.first == "lumOff" || m.first == "satMod" || m.first == "satOff" || m.first == "hueOff" || m.first == "hueMod") {
             double h, s, l;
             toHsl(c, h, s, l);
             if (m.first == "lumMod") l *= v;
             else if (m.first == "lumOff") l += v;
             else if (m.first == "satMod") s *= v;
+            else if (m.first == "satOff") s += v;
+            else if (m.first == "hueMod") h = fmod(h * v, 1.0);
             else h = fmod(h + m.second / 21600000.0 + 1, 1.0);
             c = fromHsl(h, std::clamp(s, 0.0, 1.0), std::clamp(l, 0.0, 1.0));
         } else if (m.first == "tint" || m.first == "shade") {
@@ -193,18 +195,42 @@ bool imageSize(const std::vector<uint8_t> &bytes, int &w, int &h) {
     h = b;
     return true;
 }
-static ID2D1Bitmap *bitmapFor(Renderer &r, const Deck &d, const std::string &part) {
+// Duotone: the picture's brightness mapped from the first colour to the second.
+static ComPtr<IWICBitmapSource> duotoneImage(IWICBitmapSource *src, uint32_t dark, uint32_t light) {
+    UINT w, h;
+    src->GetSize(&w, &h);
+    std::vector<uint8_t> px((size_t)w * h * 4);
+    if (FAILED(src->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data()))) return nullptr;
+    float d[3] = {(float)(dark & 255), (float)(dark >> 8 & 255), (float)(dark >> 16 & 255)};
+    float l[3] = {(float)(light & 255), (float)(light >> 8 & 255), (float)(light >> 16 & 255)};
+    for (size_t i = 0; i < px.size(); i += 4) {
+        float a = px[i + 3] / 255.f;
+        if (a <= 0) continue;
+        float lum = (px[i] * 0.114f + px[i + 1] * 0.587f + px[i + 2] * 0.299f) / (255.f * a);
+        for (int k = 0; k < 3; k++) px[i + k] = (uint8_t)std::clamp((d[k] + (l[k] - d[k]) * lum) * a, 0.f, 255.f);
+    }
+    ComPtr<IWICBitmap> out;
+    g_wic->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppPBGRA, w * 4, (UINT)px.size(), px.data(), &out);
+    return out;
+}
+static ID2D1Bitmap *bitmapFor(Renderer &r, const Deck &d, const std::string &part, const std::vector<uint32_t> &duo = {}) {
     if (r.gen != g_imageGen) { r.bitmaps.clear(); r.gen = g_imageGen; }
-    auto it = r.bitmaps.find(part);
+    std::string key = part;
+    if (duo.size() == 2) { char b[32]; sprintf_s(b, "|%06X|%06X", duo[0], duo[1]); key += b; }
+    auto it = r.bitmaps.find(key);
     if (it != r.bitmaps.end()) return it->second.Get();
-    auto &src = g_images[part];
+    auto &src = g_images[key];
     if (!src) {
-        auto p = d.parts.find(part);
-        if (p != d.parts.end()) src = decodeImage(p->second);
+        auto &base = g_images[part];
+        if (!base) {
+            auto p = d.parts.find(part);
+            if (p != d.parts.end()) base = decodeImage(p->second);
+        }
+        src = base && duo.size() == 2 ? duotoneImage(base.Get(), duo[0], duo[1]) : base;
     }
     ComPtr<ID2D1Bitmap> bm;
     if (src) r.rt->CreateBitmapFromWicBitmap(src.Get(), &bm);
-    r.bitmaps[part] = bm;
+    r.bitmaps[key] = bm;
     return bm.Get();
 }
 static const Rel *relOf(const std::map<std::string, Rel> &rels, const std::string &id) {
@@ -1108,17 +1134,32 @@ static Xfrm childToParent(const Xfrm &k, const Xfrm &g) {
 
 static void drawShape(Renderer &r, const Ctx &c, const Shape &s, const Xfrm &xf, const D2D1_MATRIX_3X2_F &base, bool onSlide);
 
-static void drawPicture(Renderer &r, const Deck &d, const std::map<std::string, Rel> &rels, const std::string &rid, const int crop[4], D2D1_RECT_F dst, ID2D1Geometry *clip) {
-    const Rel *rel = relOf(rels, rid);
+// A picture (or picture fill) stretched over dst, or tiled; `fx` carries recolouring and transparency.
+static void drawPicture(Renderer &r, const Ctx &c, const std::map<std::string, Rel> &rels, const Fill &fx, uint32_t phClr, const int crop[4], D2D1_RECT_F dst, ID2D1Geometry *clip) {
+    const Rel *rel = relOf(rels, fx.blipRel);
     if (!rel) return;
-    ID2D1Bitmap *bm = bitmapFor(r, d, rel->target);
+    std::vector<uint32_t> duo;
+    float al;
+    for (auto &cs : fx.duotone) duo.push_back(color(c, cs, al, phClr));
+    ID2D1Bitmap *bm = bitmapFor(r, c.d, rel->target, duo);
     if (!bm) return;
+    float opacity = fx.alpha / 100000.f;
     D2D1_SIZE_F sz = bm->GetSize();
-    D2D1_RECT_F src = D2D1::RectF(sz.width * crop[0] / 100000.f, sz.height * crop[1] / 100000.f, sz.width * (1 - crop[2] / 100000.f), sz.height * (1 - crop[3] / 100000.f));
     if (clip) r.rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip), nullptr);
-    ComPtr<ID2D1DeviceContext> dc;
-    if (SUCCEEDED(r.rt->QueryInterface(IID_PPV_ARGS(&dc)))) dc->DrawBitmap(bm, dst, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, src, nullptr);
-    else r.rt->DrawBitmap(bm, dst, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, src);
+    if (fx.tile) {
+        ComPtr<ID2D1BitmapBrush> br;
+        r.rt->CreateBitmapBrush(bm, D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR), &br);
+        if (br) {
+            br->SetTransform(D2D1::Matrix3x2F::Scale(0.75f * fx.tileSx / 100000.f, 0.75f * fx.tileSy / 100000.f) * D2D1::Matrix3x2F::Translation(dst.left, dst.top));
+            br->SetOpacity(opacity);
+            r.rt->FillRectangle(dst, br.Get());
+        }
+    } else {
+        D2D1_RECT_F src = D2D1::RectF(sz.width * crop[0] / 100000.f, sz.height * crop[1] / 100000.f, sz.width * (1 - crop[2] / 100000.f), sz.height * (1 - crop[3] / 100000.f));
+        ComPtr<ID2D1DeviceContext> dc;
+        if (SUCCEEDED(r.rt->QueryInterface(IID_PPV_ARGS(&dc)))) dc->DrawBitmap(bm, dst, opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, src, nullptr);
+        else r.rt->DrawBitmap(bm, dst, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, src);
+    }
     if (clip) r.rt->PopLayer();
 }
 
@@ -1232,10 +1273,11 @@ static void drawShape(Renderer &r, const Ctx &c, const Shape &s, const Xfrm &xf,
     Fill f = effFill(c, s, phClr);
     D2D1_RECT_F box = D2D1::RectF(0, 0, w, h);
     bool emptyPh = onSlide && s.ph && s.kind == Shape::Sp && (!s.hasText || s.text.empty());
-    if (f.kind == Fill::Blip) drawPicture(r, c.d, s.rels, f.blipRel, s.crop, box, geo.Get());
+    static const int noCrop[4] = {};
+    if (f.kind == Fill::Blip) drawPicture(r, c, s.fill.kind == Fill::Blip ? s.rels : c.th.rels, f, phClr, noCrop, box, geo.Get());
     else if (!open && f.kind != Fill::None)
         if (auto b = fillBrush(r, c, f, phClr, box)) r.rt->FillGeometry(geo.Get(), b.Get());
-    if (s.kind == Shape::Pic) drawPicture(r, c.d, s.rels, s.imgRel, s.crop, box, s.geom == "rect" && s.custGeom.empty() ? nullptr : geo.Get());
+    if (s.kind == Shape::Pic) drawPicture(r, c, s.rels, s.blip, 0, s.crop, box, s.geom == "rect" && s.custGeom.empty() ? nullptr : geo.Get());
     EffLine l = effLine(c, s);
     if (l.on) {
         ComPtr<ID2D1Brush> lb = fillBrush(r, c, l.fill, l.phClr, box);
@@ -1300,7 +1342,9 @@ static void drawBackground(Renderer &r, const Ctx &c, const D2D1_MATRIX_3X2_F &b
     for (auto &s : srcs) {
         Fill f = *s.fill;
         uint32_t phClr = 0;
+        const std::map<std::string, Rel> *rels = s.rels;
         if (f.kind == Fill::Inherit && s.ref > 0) {
+            rels = &c.th.rels;   // theme fills name pictures in the theme part
             float al;
             phClr = color(c, *s.refClr, al);
             int idx = s.ref >= 1001 ? s.ref - 1001 : s.ref - 1;
@@ -1310,8 +1354,8 @@ static void drawBackground(Renderer &r, const Ctx &c, const D2D1_MATRIX_3X2_F &b
         }
         if (f.kind == Fill::Inherit) continue;
         if (f.kind == Fill::Blip) {
-            int crop[4] = {};
-            drawPicture(r, c.d, *s.rels, f.blipRel, crop, rc, nullptr);
+            static const int crop[4] = {};
+            drawPicture(r, c, *rels, f, phClr, crop, rc, nullptr);
         } else if (auto b = fillBrush(r, c, f, phClr, rc)) r.rt->FillRectangle(rc, b.Get());
         return;
     }

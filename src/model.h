@@ -33,6 +33,10 @@ struct Fill {
     int angle = 0;                                      // Grad: 60000ths of a degree
     bool path = false;                                  // Grad: radial/path gradient
     std::string blipRel;                                // Blip: relationship id (slide-scoped)
+    std::vector<ColorSpec> duotone;                     // Blip: recolour dark..light
+    int alpha = 100000;                                 // Blip: alphaModFix
+    bool tile = false;                                  // Blip: tiled rather than stretched
+    int tileSx = 100000, tileSy = 100000;
 };
 
 struct LineSpec {
@@ -157,6 +161,7 @@ struct Shape {
     bool hasText = false;
     TextBody text;
     std::string imgRel;                                 // Pic: blip r:embed
+    Fill blip;                                          // Pic: the picture's blip fill (recolour, transparency)
     int crop[4] = {};                                   // srcRect l t r b, 1/1000 percent
     std::vector<Shape> kids;                            // Group children (and Alt fallback)
     std::string frameKind;                              // Frame: tbl chart dgm ole
@@ -172,6 +177,7 @@ struct Theme {
     std::string major = "Calibri Light", minor = "Calibri";
     std::vector<Fill> fills, bgFills;                   // fmtScheme fillStyleLst / bgFillStyleLst
     std::vector<LineSpec> lines;
+    std::map<std::string, Rel> rels;                    // pictures used by theme fills
 };
 
 // Slide master or layout (or notes master).

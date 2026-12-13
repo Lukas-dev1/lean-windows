@@ -299,7 +299,12 @@ static Fill parseFillNode(xml_node f) {
         if (!out.stops.empty()) out.color = out.stops[0].second;
     } else if (l == "blipFill") {
         out.kind = Fill::Blip;
-        out.blipRel = kid(f, "blip").attribute("r:embed").value();
+        xml_node b = kid(f, "blip");
+        out.blipRel = b.attribute("r:embed").value();
+        if (xml_node d = kid(b, "duotone"))
+            for (xml_node c : d.children()) if (isColor(c)) out.duotone.push_back(parseColor(c));
+        if (xml_node a = kid(b, "alphaModFix")) out.alpha = (int)attrI(a, "amt", 100000);
+        if (xml_node t = kid(f, "tile")) { out.tile = true; out.tileSx = (int)attrI(t, "sx", 100000); out.tileSy = (int)attrI(t, "sy", 100000); }
     } else if (l == "pattFill") { out.kind = Fill::Pattern; out.color = findColor(kid(f, "fgClr")); }
     else if (l == "grpFill") out.kind = Fill::Group;
     return out;
@@ -534,7 +539,8 @@ static bool parseShape(xml_node n, const std::map<std::string, Rel> &rels, const
         s.kind = Shape::Pic;
         parsePh(kid(nv, "nvPr"), s);
         xml_node bf = kid(n, "blipFill");
-        s.imgRel = kid(bf, "blip").attribute("r:embed").value();
+        s.blip = parseFillNode(bf);
+        s.imgRel = s.blip.blipRel;
         if (xml_node sr = kid(bf, "srcRect")) {
             s.crop[0] = (int)attrI(sr, "l", 0); s.crop[1] = (int)attrI(sr, "t", 0);
             s.crop[2] = (int)attrI(sr, "r", 0); s.crop[3] = (int)attrI(sr, "b", 0);
@@ -621,9 +627,10 @@ static void parseClrMap(xml_node n, std::map<std::string, std::string> &m) {
 }
 
 // ---------------- loading ----------------
-static void parseTheme(const std::string &xml, Theme &t) {
+static void parseTheme(const Deck &deck, const std::string &part, Theme &t) {
     xml_document d;
-    if (!parse(d, xml)) return;
+    if (!parse(d, partText(deck, part))) return;
+    t.rels = readRels(deck, part);
     xml_node el = kid(d.first_child(), "themeElements");
     static const char *slots[12] = {"dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"};
     xml_node cs = kid(el, "clrScheme");
@@ -666,7 +673,7 @@ static std::shared_ptr<Master> parseMaster(Deck &deck, const std::string &part, 
             auto it = m->rels.find(l.attribute("r:id").value());
             if (it != m->rels.end()) m->layouts.push_back(it->second.target);
         }
-        if (m->theme.size() && !deck.themes.count(m->theme)) parseTheme(partText(deck, m->theme), deck.themes[m->theme]);
+        if (m->theme.size() && !deck.themes.count(m->theme)) parseTheme(deck, m->theme, deck.themes[m->theme]);
     }
     return m;
 }
