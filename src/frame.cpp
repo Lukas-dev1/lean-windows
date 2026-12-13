@@ -574,14 +574,29 @@ static void lineMenu(LPARAM src) {
         AppendMenuW(w, MF_STRING, 10 + i, b);
     }
     AppendMenuW(m, MF_POPUP, (UINT_PTR)w, L"&Weight");
+    static const struct { const char *dash; const wchar_t *name; } dashes[] = {
+        {"solid", L"Solid"}, {"sysDot", L"Round Dot"}, {"sysDash", L"Square Dot"}, {"dash", L"Dash"}, {"dashDot", L"Dash Dot"}, {"lgDash", L"Long Dash"}, {"lgDashDot", L"Long Dash Dot"}};
+    HMENU d = CreatePopupMenu();
+    for (int i = 0; i < 7; i++) AppendMenuW(d, MF_STRING, 30 + i, dashes[i].name);
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)d, L"&Dashes");
+    bool lines = false;
+    for (int i : app.sel) if (i < (int)slide().shapes.size() && slide().shapes[i].isLine()) lines = true;
+    HMENU a = CreatePopupMenu();
+    AppendMenuW(a, MF_STRING, 40, L"No Arrows");
+    AppendMenuW(a, MF_STRING, 41, L"Arrow at End");
+    AppendMenuW(a, MF_STRING, 42, L"Arrow at Start");
+    AppendMenuW(a, MF_STRING, 43, L"Arrows at Both Ends");
+    AppendMenuW(m, MF_POPUP | (lines ? 0 : MF_GRAYED), (UINT_PTR)a, L"&Arrows");
     int r = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, 0, app.frame, nullptr);
     DestroyMenu(m);
+    if (r >= 30 && r < 37) setLineStyle(dashes[r - 30].dash, nullptr, nullptr);
+    if (r >= 40 && r <= 43) setLineStyle(nullptr, r == 42 || r == 43 ? "triangle" : "", r == 41 || r == 43 ? "triangle" : "");
     if (r == 1) {
         ColorSpec c = app.lineColor;
         bool none;
         if (pickColor(app.frame, p, c, none, L"No Outline")) setLine(none ? nullptr : &c);
     } else if (r == 2) setLine(nullptr);
-    else if (r >= 10) setLineWidth((int)lround(widths[r - 10] * EMU_PT));
+    else if (r >= 10 && r < 19) setLineWidth((int)lround(widths[r - 10] * EMU_PT));
 }
 
 static void showShortcuts() {
@@ -960,13 +975,12 @@ static LRESULT CALLBACK thumbsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_LBUTTONUP:
         if (thumbDragFrom >= 0) {
-            ReleaseCapture();
-            if (thumbDragging && thumbDropAt >= 0) {
-                int to = thumbDropAt > thumbDragFrom ? thumbDropAt - 1 : thumbDropAt;
-                moveSlide(thumbDragFrom, to);
-            }
-            thumbDragFrom = thumbDropAt = -1;
+            int from = thumbDragFrom, at = thumbDropAt;
+            bool dragged = thumbDragging;
+            thumbDragFrom = thumbDropAt = -1;   // before ReleaseCapture, whose WM_CAPTURECHANGED would cancel
             thumbDragging = false;
+            ReleaseCapture();
+            if (dragged && at >= 0) moveSlide(from, at > from ? at - 1 : at);
             InvalidateRect(h, nullptr, FALSE);
         }
         return 0;

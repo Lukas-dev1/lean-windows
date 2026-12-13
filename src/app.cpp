@@ -796,6 +796,21 @@ void setLineWidth(int emu) {
     refresh();
 }
 
+void setLineStyle(const char *dash, const char *head, const char *tail) {
+    if (app.sel.empty()) return;
+    pushUndo();
+    Slide &s = mutSlide();
+    for (int i : app.sel) {
+        Shape &sh = s.shapes[i];
+        if (sh.kind == Shape::Group || sh.kind == Shape::Frame || sh.kind == Shape::Alt) continue;
+        sh.line.present = true;
+        if (dash) sh.line.dash = dash;
+        if (head && sh.isLine()) sh.line.head = head;
+        if (tail && sh.isLine()) sh.line.tail = tail;
+    }
+    refresh();
+}
+
 // Grows text boxes to fit their text and shrinks text that overflows an auto-fitting placeholder.
 void autoFit(Slide &s, Shape &sh) {
     if (!sh.hasText || sh.kind != Shape::Sp) return;

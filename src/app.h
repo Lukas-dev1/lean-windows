@@ -87,6 +87,7 @@ void alignShapes(int cmd);                  // CM_OBJ_* and CM_DIST_*: to each o
 void setFill(const ColorSpec *c);           // nullptr = no fill
 void setLine(const ColorSpec *c);           // nullptr = no line
 void setLineWidth(int emu);
+void setLineStyle(const char *dash, const char *head, const char *tail);   // nullptr leaves that part alone
 void autoFit(Slide &s, Shape &sh);
 
 // text formatting: applies to the selected text while editing, otherwise to all text in the selected shapes
