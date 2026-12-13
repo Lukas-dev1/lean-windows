@@ -380,12 +380,43 @@ int wmain(int argc, wchar_t **argv) {
         e.styles = a.styles;
         editorGetDoc(re, e);
         check(sameDoc(a, e), "RichEdit round trip");
+        check(e.images.size() == 1 && e.images[0].data == a.images[0].data, "pictures keep their original bytes through the editor");
         // and again, from what RichEdit gave back
         editorSetDoc(re, e);
         Doc e2;
         e2.styles = a.styles;
         editorGetDoc(re, e2);
         check(sameDoc(e, e2), "RichEdit second round trip");
+        // a transparent picture is shown flattened but must come back with its transparency
+        {
+            static const char ALPHA_PNG[] = "89504e470d0a1a0a0000000d49484452000000030000000208060000009d74661a000000134944415408d763fccfc0d0c000054c0c48000024350183294f25020000000049454e44ae426082";
+            Doc t;
+            t.styles = a.styles;
+            Image im;
+            for (size_t i = 0; ALPHA_PNG[i] && ALPHA_PNG[i + 1]; i += 2) {
+                auto hv = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+                im.data += (char)(hv(ALPHA_PNG[i]) * 16 + hv(ALPHA_PNG[i + 1]));
+            }
+            im.ext = "png";
+            im.cx = 45;
+            im.cy = 30;
+            t.images.push_back(im);
+            Run pic;
+            pic.image = 0;
+            pic.f = t.styles[0].c;
+            Block blk;
+            blk.para.p = t.styles[0].p;
+            blk.para.mark = t.styles[0].c;
+            blk.para.runs.push_back(pic);
+            t.blocks.push_back(blk);
+            std::string flat;
+            check(flattenAlpha(im.data, flat), "transparent PNG is flattened for display");
+            editorSetDoc(re, t);
+            Doc back;
+            back.styles = t.styles;
+            editorGetDoc(re, back);
+            check(back.images.size() == 1 && back.images[0].data == im.data, "transparent picture keeps its original bytes");
+        }
         // localized style ids (Swedish Word calls Heading 1 "Rubrik1") must work the same
         Doc sv = a;
         for (auto &s : sv.styles)

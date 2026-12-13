@@ -12,4 +12,6 @@ std::vector<long> editorParagraphs(HWND re);     // start positions of paragraph
 int editorStyleAt(HWND re, const Doc &d, long cp);
 void editorSetStyleAt(HWND re, const Doc &d, long cp, int style);
 std::wstring editorText(HWND re);                // raw text, table delimiters included
+std::wstring withoutPictureTags(const std::wstring &t);   // text minus the hidden picture tags
 void editorPrepareImages(Doc &d);                // call before docToRtf for anything streamed into the control
+std::string editorPictureRtf(const Image &picture);   // RTF that inserts one picture at the selection

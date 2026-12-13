@@ -9,6 +9,7 @@
 #include <richole.h>
 #include <tom.h>
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 
@@ -131,20 +132,95 @@ void editorSetStyleAt(HWND re, const Doc &d, long cp, int style) {
     doc->Release();
 }
 
-// Pictures with transparency are shown flattened onto white (RichEdit would paint those pixels
-// black); the original bytes are put back when the document is read out of the control.
-static std::map<std::string, std::string> &shownToOriginal() {
-    static std::map<std::string, std::string> m;
+// RichEdit re-encodes every picture it holds (JPEGs lose quality each time), paints transparent
+// pixels black and forgets alt text. So each picture goes in followed by a short hidden tag;
+// reading the document back, the tag puts back the original bytes, format and alt text.
+static const wchar_t TAG[] = L"\x2060skpic:";   // starts with an invisible WORD JOINER
+static std::map<std::wstring, Image> &originals() {
+    static std::map<std::wstring, Image> m;
     return m;
 }
+static std::wstring registerPicture(Image &im) {
+    uint64_t h = 1469598103934665603ull;   // FNV-1a over bytes and alt text
+    for (unsigned char c : im.data) h = (h ^ c) * 1099511628211ull;
+    for (unsigned char c : im.alt) h = (h ^ c) * 1099511628211ull;
+    wchar_t b[24];
+    swprintf(b, 24, L"%016llx", (unsigned long long)h);
+    std::wstring tag = std::wstring(TAG) + b;
+    originals()[tag] = im;
+    std::string flat;
+    if (im.ext == "png" && flattenAlpha(im.data, flat)) im.data = std::move(flat);
+    return tag;
+}
 void editorPrepareImages(Doc &d) {
-    for (auto &im : d.images) {
-        if (im.ext != "png") continue;
-        std::string flat;
-        if (!flattenAlpha(im.data, flat)) continue;
-        shownToOriginal()[flat] = im.data;
-        im.data = std::move(flat);
+    std::map<int, std::wstring> tags;   // a picture shared by several runs gets one tag
+    auto para = [&](Para &p) {
+        for (size_t i = 0; i < p.runs.size(); i++) {
+            if (p.runs[i].image < 0 || p.runs[i].image >= (int)d.images.size()) continue;
+            Run tag;
+            tag.f = p.runs[i].f;
+            tag.f.hidden = true;
+            tag.link = p.runs[i].link;
+            int idx = p.runs[i].image;
+            if (!tags.count(idx)) tags[idx] = registerPicture(d.images[idx]);
+            tag.text = tags[idx];
+            p.runs.insert(p.runs.begin() + i + 1, tag);
+            i++;
+        }
+    };
+    for (auto &b : d.blocks) {
+        if (!b.isTable) para(b.para);
+        for (auto &r : b.rows)
+            for (auto &c : r.cells)
+                for (auto &p : c.paras) para(p);
     }
+}
+std::string editorPictureRtf(const Image &picture) {
+    Doc d;
+    d.styles = builtinStyles();
+    d.images.push_back(picture);
+    Block b;
+    Run r;
+    r.image = 0;
+    r.f = d.styles[0].c;
+    b.para.runs.push_back(r);
+    d.blocks.push_back(b);
+    editorPrepareImages(d);
+    std::string rtf = docToRtf(d);
+    // just the picture and its tag, not the paragraph around them
+    size_t a = rtf.find("{\\pict"), e = rtf.rfind("\\par");
+    return "{\\rtf1\\ansi " + rtf.substr(a, e - a) + "}";
+}
+static void restoreImages(Doc &d) {
+    auto para = [&](Para &p) {
+        int lastImage = -1;
+        for (size_t i = 0; i < p.runs.size(); i++) {
+            Run &r = p.runs[i];
+            if (r.image >= 0) { lastImage = r.image; continue; }
+            size_t k;
+            while ((k = r.text.find(TAG)) != std::wstring::npos) {
+                std::wstring tag = r.text.substr(k, wcslen(TAG) + 16);
+                r.text.erase(k, tag.size());
+                auto it = originals().find(tag);
+                if (it != originals().end() && lastImage >= 0 && lastImage < (int)d.images.size()) {
+                    Image &im = d.images[lastImage];
+                    im.data = it->second.data;
+                    im.ext = it->second.ext;
+                    im.alt = it->second.alt;
+                    lastImage = -1;
+                }
+            }
+        }
+        p.runs.erase(std::remove_if(p.runs.begin(), p.runs.end(), [](const Run &r) { return r.image < 0 && r.text.empty(); }), p.runs.end());
+    };
+    for (auto &b : d.blocks) {
+        if (!b.isTable) para(b.para);
+        for (auto &r : b.rows)
+            for (auto &c : r.cells)
+                for (auto &p : c.paras) para(p);
+    }
+    for (auto &im : d.images)
+        if (im.alt == "Image") im.alt.clear();   // RichEdit's placeholder description
 }
 
 void editorSetDoc(HWND re, const Doc &doc) {
@@ -177,10 +253,7 @@ static void snapLine(const Doc &d, Para &p) {
 
 void editorGetDoc(HWND re, Doc &d) {
     rtfToDoc(editorStreamOut(re, SF_RTF), d);
-    for (auto &im : d.images) {
-        auto it = shownToOriginal().find(im.data);
-        if (it != shownToOriginal().end()) im.data = it->second;
-    }
+    restoreImages(d);
     std::vector<long> starts = editorParagraphs(re);
     size_t k = 0;
     for (auto &b : d.blocks) {
@@ -195,4 +268,15 @@ void editorGetDoc(HWND re, Doc &d) {
             for (auto &c : r.cells)
                 for (auto &p : c.paras) snapLine(d, p);
     }
+}
+
+std::wstring withoutPictureTags(const std::wstring &t) {
+    std::wstring o;
+    o.reserve(t.size());
+    size_t n = wcslen(TAG);
+    for (size_t i = 0; i < t.size(); i++) {
+        if (t[i] == TAG[0] && t.compare(i, n, TAG) == 0) { i += n + 15; continue; }
+        o += t[i];
+    }
+    return o;
 }

@@ -89,6 +89,7 @@ struct Image {
     std::string data;
     std::string ext;              // png, jpeg or emf
     int cx = 0, cy = 0;           // display size in twips
+    std::string alt;              // alternative text (UTF-8)
 };
 
 struct Section {

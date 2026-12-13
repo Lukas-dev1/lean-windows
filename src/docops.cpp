@@ -242,10 +242,11 @@ bool saveDocument(bool saveAs) {
         editorGetDoc(app.re, app.doc);
         ok = saveDocx(path, app.doc, err);
     } else if (format == 1) {
-        ok = writeFileAtomic(path, editorStreamOut(app.re, SF_RTF));
+        editorGetDoc(app.re, app.doc);   // through the model: original pictures, no internal tags
+        ok = writeFileAtomic(path, docToRtf(app.doc));
     } else {
         std::string raw = editorStreamOut(app.re, SF_TEXT | SF_UNICODE);
-        std::wstring w((const wchar_t *)raw.data(), raw.size() / 2);
+        std::wstring w = withoutPictureTags(std::wstring((const wchar_t *)raw.data(), raw.size() / 2));
         std::wstring out;
         for (size_t i = 0; i < w.size(); i++) {   // normalise line ends to CRLF
             wchar_t c = w[i];
@@ -770,26 +771,7 @@ void insertDate() {
     SendMessageW(app.re, EM_REPLACESEL, TRUE, (LPARAM)b);
 }
 
-static std::string pictRtf(const Image &im) {
-    Doc d;
-    d.styles = app.doc.styles;
-    d.images.push_back(im);
-    CHARFORMAT2W cf = getChar();
-    Block b;
-    b.para.p = d.styles[0].p;
-    Run r;
-    r.image = 0;
-    r.f = d.styles[0].c;
-    if (cf.szFaceName[0]) r.f.font = cf.szFaceName;
-    b.para.runs.push_back(r);
-    d.blocks.push_back(b);
-    editorPrepareImages(d);
-    std::string rtf = docToRtf(d);
-    // keep only the picture group, not the paragraph around it
-    size_t p = rtf.find("{\\pict");
-    size_t e = rtf.rfind('}', rtf.find("\\par", p));
-    return "{\\rtf1\\ansi " + rtf.substr(p, e - p + 1) + "}";
-}
+static std::string pictRtf(const Image &im) { return editorPictureRtf(im); }
 
 static bool imageFromBytes(const std::string &bytes, Image &im) {
     int w = 0, h = 0;
@@ -1236,9 +1218,9 @@ static int countWords(const std::wstring &t) {
 
 void computeStats() {
     std::wstring t = editorText(app.re);
-    app.words = countWords(t);
+    app.words = countWords(withoutPictureTags(t));
     CHARRANGE cr = sel();
-    app.selWords = cr.cpMax > cr.cpMin ? countWords(t.substr(cr.cpMin, std::min((size_t)(cr.cpMax - cr.cpMin), t.size() - std::min(t.size(), (size_t)cr.cpMin)))) : -1;
+    app.selWords = cr.cpMax > cr.cpMin ? countWords(withoutPictureTags(t.substr(cr.cpMin, std::min((size_t)(cr.cpMax - cr.cpMin), t.size() - std::min(t.size(), (size_t)cr.cpMin))))) : -1;
     // pages: lay the text out on the page size, as printing would
     app.pages = 1;
     app.page1 = 1;
@@ -1269,7 +1251,7 @@ void computeStats() {
 
 void wordCountDialog() {
     computeStats();
-    std::wstring t = editorText(app.re);
+    std::wstring t = withoutPictureTags(editorText(app.re));
     long chars = 0, noSpace = 0, paras = 0;
     bool inPara = false;
     for (wchar_t c : t) {

@@ -712,10 +712,10 @@ struct Loader {
     }
 
     // ---------- images ----------
-    int image(const std::string &relId, int cx, int cy) {
+    int image(const std::string &relId, int cx, int cy, const std::string &alt = "") {
         const RelInfo *r = rel(relId);
         if (!r || r->external) { lost(L"Linked pictures"); return -1; }
-        std::string key = r->target + "|" + std::to_string(cx) + "x" + std::to_string(cy);
+        std::string key = r->target + "|" + std::to_string(cx) + "x" + std::to_string(cy) + "|" + alt;
         auto it = imageByKey.find(key);
         if (it != imageByKey.end()) return it->second;
         const std::string *bytes = findPart(files, r->target);
@@ -734,6 +734,7 @@ struct Loader {
             cx = pw ? pw * 15 : 1440;
             cy = ph ? ph * 15 : 1440;
         }
+        im.alt = alt;
         im.cx = cx;
         im.cy = cy;
         d.images.push_back(std::move(im));
@@ -802,7 +803,7 @@ struct Loader {
         }
         xml_node ext = holder.child("wp:extent");
         int cx = (int)(atof(ext.attribute("cx").value()) / 635), cy = (int)(atof(ext.attribute("cy").value()) / 635);
-        int idx = image(blip.attribute("r:embed").value(), cx, cy);
+        int idx = image(blip.attribute("r:embed").value(), cx, cy, holder.child("wp:docPr").attribute("descr").value());
         if (idx < 0) return;
         Run r;
         r.image = idx;
@@ -1440,7 +1441,7 @@ struct Writer {
         return "<w:r>" + props + "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" "
                "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\">"
                "<wp:extent " + ext + "/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>"
-               "<wp:docPr id=\"" + id + "\" name=\"Picture " + id + "\"/>"
+               "<wp:docPr id=\"" + id + "\" name=\"Picture " + id + "\"" + (im.alt.empty() ? "" : " descr=\"" + escA(im.alt) + "\"") + "/>"
                "<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>"
                "<a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">"
                "<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"

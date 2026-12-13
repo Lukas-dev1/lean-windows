@@ -93,6 +93,7 @@ struct RtfOut {
         else { pw = im.cx * 2540 / 1440; ph = im.cy * 2540 / 1440; }
         o += std::string("{\\pict") + (im.ext == "png" ? "\\pngblip" : im.ext == "jpeg" ? "\\jpegblip" : "\\emfblip") +
              "\\picw" + N(pw) + "\\pich" + N(ph) + "\\picwgoal" + N(im.cx) + "\\pichgoal" + N(im.cy) + "\n";
+        if (!im.alt.empty()) o += "{\\*\\picprop{\\sp{\\sn wzDescription}{\\sv " + esc(wide(im.alt)) + "}}}";
         static const char hx[] = "0123456789abcdef";
         for (size_t i = 0; i < im.data.size(); i++) {
             unsigned char b = (unsigned char)im.data[i];
@@ -266,7 +267,7 @@ std::string docToRtf(const Doc &d) {
 // ======================= reading =======================
 namespace {
 
-enum Dest { D_TEXT, D_SKIP, D_FONTTBL, D_COLORTBL, D_STYLESHEET, D_PNTEXT, D_PN, D_PNTXTA, D_PNTXTB, D_FLDINST, D_PICT };
+enum Dest { D_TEXT, D_SKIP, D_FONTTBL, D_COLORTBL, D_STYLESHEET, D_PNTEXT, D_PN, D_PNTXTA, D_PNTXTB, D_FLDINST, D_PICT, D_PICPROP, D_SP, D_SN, D_SV };
 
 struct State {
     Dest dest = D_TEXT;
@@ -357,6 +358,7 @@ struct RtfIn {
     size_t pictDepth = 0;
     std::string pictHex, pictBin;
     int pictType = 0, picw = 0, pich = 0, goalw = 0, goalh = 0, scalex = 100, scaley = 100, wmfMode = 0;
+    std::wstring pictAlt, spName, spValue;
 
     RtfIn(const std::string &src, Doc &doc) : s(src), d(doc) {}
 
@@ -392,6 +394,8 @@ struct RtfIn {
         case D_PNTXTA: pnAfter += t; break;
         case D_PNTXTB: pnBefore += t; break;
         case D_FLDINST: fldinst += t; break;
+        case D_SN: spName += t; break;
+        case D_SV: spValue += t; break;
         default: break;
         }
     }
@@ -492,6 +496,7 @@ struct RtfIn {
                 cy = (ph ? ph : pich) * 15;
             }
         }
+        im.alt = utf8(pictAlt);
         im.cx = std::max(1, cx * scalex / 100);
         im.cy = std::max(1, cy * scaley / 100);
         d.images.push_back(std::move(im));
@@ -524,6 +529,10 @@ struct RtfIn {
         else if (w == "stylesheet") cur.dest = D_STYLESHEET;
         else if (w == "pntext") { cur.dest = D_PNTEXT; pntext.clear(); }
         else if (w == "pn") { cur.dest = D_PN; pnBefore.clear(); pnAfter.clear(); pf.list = L_DECIMAL; }
+        else if (w == "picprop") cur.dest = D_PICPROP;
+        else if (w == "sp" && cur.dest == D_PICPROP) { cur.dest = D_SP; spName.clear(); spValue.clear(); }
+        else if (w == "sn" && cur.dest == D_SP) cur.dest = D_SN;
+        else if (w == "sv" && cur.dest == D_SP) cur.dest = D_SV;
         else if (w == "pntxta") cur.dest = D_PNTXTA;
         else if (w == "pntxtb") cur.dest = D_PNTXTB;
         else if (w == "fldinst") { cur.dest = D_FLDINST; fldinst.clear(); }
@@ -535,6 +544,7 @@ struct RtfIn {
             pictBin.clear();
             pictType = picw = pich = goalw = goalh = 0;
             scalex = scaley = 100;
+            pictAlt.clear();
         } else if (w == "field" || w == "shppict" || w == "result") {}
         else if (starred || w == "info" || w == "header" || w == "footer" || w == "headerl" || w == "headerr" || w == "headerf" ||
                  w == "footerl" || w == "footerr" || w == "footerf" || w == "footnote" || w == "annotation" || w == "nonshppict" ||
@@ -754,6 +764,7 @@ struct RtfIn {
             }
             if (c == '}') {
                 i++;
+                if (cur.dest == D_SP && spName == L"wzDescription") pictAlt = spValue;
                 if (cur.dest == D_PICT && stack.size() == pictDepth) {
                     finishPicture();
                     pictDepth = 0;
