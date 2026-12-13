@@ -47,6 +47,7 @@ static INT_PTR CALLBACK paraProc(HWND dlg, UINT msg, WPARAM wp, LPARAM) {
         const wchar_t *unit = metric ? L"cm" : L"\"";
         SetDlgItemTextW(dlg, IDC_UNIT1, unit);
         SetDlgItemTextW(dlg, IDC_UNIT2, unit);
+        SetDlgItemTextW(dlg, IDC_UNIT3, unit);
         PARAFORMAT2 pf{};
         pf.cbSize = sizeof pf;
         SendMessageW(app.re, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
