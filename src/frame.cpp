@@ -1095,8 +1095,7 @@ static LRESULT CALLBACK frameProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowSubclass(app.re, editorProc, 1, 0);
         SendMessageW(app.re, EM_SETEVENTMASK, 0, ENM_SELCHANGE | ENM_CHANGE | ENM_LINK | ENM_DROPFILES | ENM_SCROLL);
         SendMessageW(app.re, EM_SETEDITSTYLEEX, SES_EX_HANDLEFRIENDLYURL, SES_EX_HANDLEFRIENDLYURL);
-        LRESULT lang = SendMessageW(app.re, EM_GETLANGOPTIONS, 0, 0);
-        SendMessageW(app.re, EM_SETLANGOPTIONS, 0, lang | IMF_SPELLCHECKING);
+        SetTimer(h, 2, 50, nullptr);   // spell checking starts after the first paint (timers come after WM_PAINT)
         DragAcceptFiles(h, TRUE);
         SetMenu(h, buildMenu());
         newDocument();
@@ -1154,6 +1153,12 @@ static LRESULT CALLBACK frameProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_TIMER:
+        if (wp == 2) {   // loading the spell checker takes a moment; done once the window is on screen
+            KillTimer(h, 2);
+            LRESULT lang = SendMessageW(app.re, EM_GETLANGOPTIONS, 0, 0);
+            SendMessageW(app.re, EM_SETLANGOPTIONS, 0, lang | IMF_SPELLCHECKING);
+            return 0;
+        }
         if (wp == 1) {
             KillTimer(h, 1);
             computeStats();
