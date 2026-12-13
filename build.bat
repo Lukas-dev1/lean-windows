@@ -12,4 +12,7 @@ cl %FLAGS% /W4 /Fo:build\ src\text.cpp src\pptx.cpp src\render.cpp src\test.cpp 
 set CORE=build\text.obj build\pptx.obj build\render.obj build\miniz.obj build\pugixml.obj
 link /nologo /out:build\test.exe build\test.obj %CORE% user32.lib gdi32.lib || exit /b 1
 build\test.exe || exit /b 1
-echo built build\test.exe
+rc /nologo /fo build\bildspel.res src\bildspel.rc || exit /b 1
+cl %FLAGS% /W4 /Fo:build\ src\app.cpp src\canvas.cpp src\frame.cpp || exit /b 1
+link /nologo /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /OPT:REF /OPT:ICF /out:build\bildspel.exe build\app.obj build\canvas.obj build\frame.obj %CORE% build\bildspel.res || exit /b 1
+echo built build\bildspel.exe
