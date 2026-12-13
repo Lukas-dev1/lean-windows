@@ -12,7 +12,10 @@
 #include <shlobj.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
+#include <memory>
 #include <string>
+#include "bigview.h"
+#include "doc.h"
 #include "text.h"
 #include "resource.h"
 
@@ -70,6 +73,24 @@ static struct Find {
 static HGLOBAL g_devMode, g_devNames;
 
 static std::wstring g_stPos, g_stChars;
+
+// Files from 8 MB up open in the large-file view (memory-mapped, nothing loaded up front).
+// Smaller ones use RichEdit, which also gives screen readers full access to the text.
+static const LONGLONG kBigFile = 8LL << 20;
+static const int kViewId = 2, kIndexTimer = 7;
+static HWND g_view;
+static std::unique_ptr<Doc> g_big;  // the document while the large-file view is in use
+static bool g_eolChanged;           // the user picked a line ending: convert every break on save
+
+static HWND editor() { return g_big ? g_view : g_edit; }
+
+// The shell's recent list is slow to update (~100 ms); timers run after painting, so do it then.
+static const int kRecentTimer = 8;
+static std::wstring g_recent;
+static void addRecent(const std::wstring& path) {
+    g_recent = path;
+    SetTimer(g_wnd, kRecentTimer, 1, nullptr);
+}
 
 static int S(int px) { return MulDiv(px, static_cast<int>(g_dpi), 96); }
 static int statusHeight() { return g_set.status ? S(26) : 0; }
@@ -182,7 +203,51 @@ static void select(long a, long b) {
     SendMessageW(g_edit, EM_SCROLLCARET, 0, 0);
 }
 
-static bool isModified() { return SendMessageW(g_edit, EM_GETMODIFY, 0, 0) != 0; }
+static bool isModified() { return g_big ? g_big->modified() : SendMessageW(g_edit, EM_GETMODIFY, 0, 0) != 0; }
+
+static void pushLook() {
+    ViewLook look;
+    look.face = g_set.face;
+    look.size10 = g_set.size10;
+    look.weight = g_set.weight;
+    look.italic = g_set.italic;
+    look.zoom = g_zoom;
+    look.wrap = g_set.wrap;
+    look.dark = g_dark;
+    bigview::setLook(look, g_dpi);
+}
+
+static std::wstring number(Pos n) {
+    std::wstring raw = std::to_wstring(n);
+    wchar_t out[64];
+    NUMBERFMTW fmt{0, 0, 3, const_cast<wchar_t*>(L"."), const_cast<wchar_t*>(L"\x00A0"), 0};
+    wchar_t sep[8] = L" ";
+    GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_STHOUSAND, sep, 8);
+    fmt.lpThousandSep = sep;
+    return GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT, 0, raw.c_str(), &fmt, out, 64) ? out : raw;
+}
+
+// progress of a long operation in the status bar; Esc cancels
+static bool showProgress(const wchar_t* what, double f) {
+    static int last = -1;
+    int pct = static_cast<int>(f * 100);
+    if (pct != last) {
+        last = pct;
+        g_stChars = std::wstring(what) + L" " + std::to_wstring(pct) + L"%  (Esc to cancel)";
+        RECT rc;
+        GetClientRect(g_wnd, &rc);
+        rc.top = rc.bottom - (g_set.status ? MulDiv(26, static_cast<int>(g_dpi), 96) : 0);
+        RedrawWindow(g_wnd, &rc, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+    MSG m;
+    if (PeekMessageW(&m, nullptr, WM_KEYDOWN, WM_KEYDOWN, PM_NOREMOVE) && m.wParam == VK_ESCAPE) {
+        PeekMessageW(&m, nullptr, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE);
+        last = -1;
+        return false;
+    }
+    if (f >= 1.0) last = -1;
+    return true;
+}
 
 // Font and colour are view settings, not document edits: keep them out of undo and the dirty flag.
 template <class F> static void outsideUndo(F f) {
@@ -219,6 +284,7 @@ static void applyCharFormat(bool forPrint = false) {
         SendMessageW(g_edit, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&cf));
         if (g_doc) g_doc->SetDefaultTabStop(tabPts);
     });
+    if (!forPrint) pushLook();
 }
 
 static std::wstring displayName() {
@@ -242,6 +308,25 @@ static RECT statusRect() {
 
 static void updateStatus() {
     if (!g_set.status || !g_doc) return;
+    if (g_big) {
+        Pos c = bigview::caret(), an = bigview::anchor(), ls = g_big->lineStart(c);
+        Pos line = g_big->lineOf(c), col = static_cast<Pos>(g_big->text(ls, c).size()) + 1;
+        g_stPos = (line >= 0 ? L"Ln " + number(line + 1) : std::wstring(L"Ln \x2026")) + L", Col " + number(col);
+        Pos a = std::min(c, an), b = std::max(c, an);
+        if (!g_big->linesReady()) SetTimer(g_wnd, kIndexTimer, 250, nullptr);  // refresh until counted
+        if (!g_big->linesReady())
+            g_stChars = L"Counting lines\x2026 " + std::to_wstring(static_cast<int>(g_big->linesProgress() * 100)) + L"%";
+        else if (b > a)
+            g_stChars = b - a <= (4 << 20) ? number(static_cast<Pos>(g_big->text(a, b).size())) + L" characters selected"
+                                           : number(b - a) + (g_big->wide() ? L" characters selected" : L" bytes selected");
+        else {
+            Pos lines = g_big->lineOf(g_big->length()) + 1;
+            g_stChars = number(lines) + (lines == 1 ? L" line" : L" lines");
+        }
+        RECT rc = statusRect();
+        InvalidateRect(g_wnd, &rc, FALSE);
+        return;
+    }
     long cp = 0, para = 1, col = 1;
     ITextSelection* sel = nullptr;
     if (SUCCEEDED(g_doc->GetSelection(&sel)) && sel) {
@@ -276,17 +361,20 @@ static void setZoom(int z) {
     g_zoom = z < 10 ? 10 : z > 500 ? 500 : z;
     if (g_zoom == 100) SendMessageW(g_edit, EM_SETZOOM, 0, 0);
     else SendMessageW(g_edit, EM_SETZOOM, g_zoom, 100);
+    pushLook();
     updateStatus();
 }
 
 static void applyWrap() {
     SendMessageW(g_edit, EM_SETTARGETDEVICE, 0, g_set.wrap ? 0 : 1);
+    pushLook();
 }
 
 static void layout() {
     RECT rc;
     GetClientRect(g_wnd, &rc);
     MoveWindow(g_edit, 0, 0, rc.right, rc.bottom - statusHeight(), TRUE);
+    MoveWindow(g_view, 0, 0, rc.right, rc.bottom - statusHeight(), TRUE);
     InvalidateRect(g_wnd, nullptr, FALSE);
 }
 
@@ -424,7 +512,48 @@ static std::wstring systemMessage(DWORD err) {
 
 static void errorBox(const std::wstring& msg) { MessageBoxW(g_wnd, msg.c_str(), kApp, MB_OK | MB_ICONERROR); }
 
+static void leaveBig() {
+    if (!g_big) return;
+    KillTimer(g_wnd, kIndexTimer);
+    bigview::setDoc(nullptr);
+    ShowWindow(g_view, SW_HIDE);
+    ShowWindow(g_edit, SW_SHOW);
+    g_big.reset();
+    if (GetFocus() == g_view || !GetFocus()) SetFocus(g_edit);
+}
+
+static const wchar_t* eolText(Eol e) { return e == Eol::Crlf ? L"\r\n" : e == Eol::Lf ? L"\n" : L"\r"; }
+
+static bool openBig(const std::wstring& path) {
+    auto d = std::make_unique<Doc>();
+    std::wstring err;
+    if (!d->open(path, err)) {
+        errorBox(path + L"\n\n" + err);
+        return false;
+    }
+    leaveBig();
+    putText(L"", false);  // free whatever RichEdit held
+    g_big = std::move(d);
+    g_path = path;
+    g_enc = g_big->encoding();
+    g_eol = g_big->eol();
+    g_eolChanged = false;
+    bigview::setEol(eolText(g_eol));
+    bigview::setDoc(g_big.get());
+    ShowWindow(g_view, SW_SHOW);
+    ShowWindow(g_edit, SW_HIDE);
+    SetFocus(g_view);
+    updateTitle();
+    updateStatus();
+    addRecent(path);
+    return true;
+}
+
 static bool openFile(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) &&
+        (static_cast<LONGLONG>(fa.nFileSizeHigh) << 32 | fa.nFileSizeLow) >= kBigFile)
+        return openBig(path);
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (f == INVALID_HANDLE_VALUE) {
@@ -433,11 +562,9 @@ static bool openFile(const std::wstring& path) {
     }
     LARGE_INTEGER size{};
     GetFileSizeEx(f, &size);
-    // ponytail: RichEdit holds at most 2^31 characters; 1 GB is a sane ceiling for a text editor
-    if (size.QuadPart > (1LL << 30)) {
+    if (size.QuadPart >= kBigFile) {  // it grew since we looked
         CloseHandle(f);
-        errorBox(path + L"\n\nThe file is too large to open (over 1 GB).");
-        return false;
+        return openBig(path);
     }
     std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
     DWORD got = 0;
@@ -448,6 +575,7 @@ static bool openFile(const std::wstring& path) {
     bytes.resize(at);
 
     HCURSOR old = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+    leaveBig();
     Decoded d = decodeFile(bytes);
     bytes.clear();
     bytes.shrink_to_fit();
@@ -464,23 +592,74 @@ static bool openFile(const std::wstring& path) {
     g_eol = d.eol;
     updateTitle();
     updateStatus();
-    SHAddToRecentDocs(SHARD_PATHW, path.c_str());
+    addRecent(path);
     if (d.hadNul)
         MessageBoxW(g_wnd, L"This file contains NUL characters. They are shown as spaces and will be saved as spaces.",
                     kApp, MB_OK | MB_ICONWARNING);
     return true;
 }
 
+static const wchar_t* kLossyAnsi =
+    L"This file contains characters that ANSI cannot store. They will be replaced with question "
+    L"marks if you save it as ANSI.\n\nTo keep them, click Cancel and choose a Unicode encoding "
+    L"(Format > Encoding, or Save As).";
+
+static void savedAs(const std::wstring& path, Enc enc, Eol eol) {
+    g_path = path;
+    g_enc = enc;
+    g_eol = eol;
+    if (g_big) {
+        g_big->setSaved();
+        bigview::setEol(eolText(eol));
+    } else SendMessageW(g_edit, EM_SETMODIFY, FALSE, 0);
+    updateTitle();
+    updateStatus();
+    addRecent(path);
+}
+
+// Streams the large document to a temp file and swaps it in. If that replaces the very file we
+// map, ReplaceFile moves the old one aside; we keep reading it (undo still works) and it is
+// deleted when the document closes.
+static bool saveBig(const std::wstring& path, Enc enc, Eol eol) {
+    std::wstring tmp = path + L".anteckna-tmp", err;
+    bool lossy = false, normalize = g_eolChanged || eol != g_big->eol();
+    HCURSOR old = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+    bool ok = g_big->save(tmp, enc, eol, normalize, lossy, err, [](double f) { return showProgress(L"Saving\x2026", f); });
+    SetCursor(old);
+    updateStatus();
+    if (!ok) {
+        if (!err.empty()) errorBox(L"Could not save " + path + L"\n\n" + err);
+        return false;
+    }
+    if (lossy && MessageBoxW(g_wnd, kLossyAnsi, kApp, MB_OKCANCEL | MB_ICONWARNING) != IDOK) {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+    DWORD e = 0;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) e = GetLastError();
+    } else if (g_big->mapsFile(path)) {
+        std::wstring backup = path + L".anteckna-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                              std::to_wstring(GetTickCount64()) + L".old";
+        if (ReplaceFileW(path.c_str(), tmp.c_str(), backup.c_str(), REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr))
+            g_big->adoptBackup(backup);
+        else e = GetLastError();
+    } else if (!ReplaceFileW(path.c_str(), tmp.c_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr))
+        e = GetLastError();
+    if (e) {
+        DeleteFileW(tmp.c_str());
+        errorBox(L"Could not save " + path + L"\n\n" + systemMessage(e));
+        return false;
+    }
+    savedAs(path, enc, eol);
+    return true;
+}
+
 static bool saveTo(const std::wstring& path, Enc enc, Eol eol) {
+    if (g_big) return saveBig(path, enc, eol);
     bool lossy = false;
     std::string bytes = encodeFile(toEditorForm(getText()), enc, eol, &lossy);
-    if (lossy &&
-        MessageBoxW(g_wnd,
-                    L"This file contains characters that ANSI cannot store. They will be replaced with question "
-                    L"marks if you save it as ANSI.\n\nTo keep them, click Cancel and choose a Unicode encoding "
-                    L"(Format > Encoding, or Save As).",
-                    kApp, MB_OKCANCEL | MB_ICONWARNING) != IDOK)
-        return false;
+    if (lossy && MessageBoxW(g_wnd, kLossyAnsi, kApp, MB_OKCANCEL | MB_ICONWARNING) != IDOK) return false;
 
     // write next to the target and swap it in, so a failed save never truncates the original
     std::wstring tmp = path + L".anteckna-tmp";
@@ -509,13 +688,7 @@ static bool saveTo(const std::wstring& path, Enc enc, Eol eol) {
         errorBox(L"Could not save " + path + L"\n\n" + systemMessage(err));
         return false;
     }
-    g_path = path;
-    g_enc = enc;
-    g_eol = eol;
-    SendMessageW(g_edit, EM_SETMODIFY, FALSE, 0);
-    updateTitle();
-    updateStatus();
-    SHAddToRecentDocs(SHARD_PATHW, path.c_str());
+    savedAs(path, enc, eol);
     return true;
 }
 
@@ -605,6 +778,7 @@ static bool confirmDiscard() {
 }
 
 static void newDocument() {
+    leaveBig();
     putText(L"", false);
     applyCharFormat();
     SendMessageW(g_edit, EM_SETMODIFY, FALSE, 0);
@@ -641,8 +815,34 @@ static DWORD findFlags(bool down) {
     return (down ? FR_DOWN : 0) | (g_fnd.matchCase ? FR_MATCHCASE : 0) | (g_fnd.wholeWord ? FR_WHOLEWORD : 0);
 }
 
+static FindOpts findOpts() {
+    FindOpts o;
+    o.needle = g_fnd.what;
+    o.matchCase = g_fnd.matchCase;
+    o.wholeWord = g_fnd.wholeWord;
+    return o;
+}
+
+static bool findNextBig(bool down, bool quiet) {
+    Pos c = bigview::caret(), an = bigview::anchor(), selA = std::min(c, an), selB = std::max(c, an), len = g_big->length(), a, b;
+    FindOpts o = findOpts();
+    auto progress = [](double f) { return showProgress(L"Searching\x2026", f); };
+    HCURSOR old = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+    bool found = down ? g_big->find(o, selB, len, false, a, b, progress) : g_big->find(o, 0, selA, true, a, b, progress);
+    if (!found && g_fnd.wrap) found = g_big->find(o, 0, len, !down, a, b, progress);
+    SetCursor(old);
+    updateStatus();
+    if (!found) {
+        if (!quiet) cannotFind();
+        return false;
+    }
+    bigview::select(a, b);
+    return true;
+}
+
 static bool findNext(bool down, bool quiet = false) {
     if (g_fnd.what.empty()) return false;
+    if (g_big) return findNextBig(down, quiet);
     CHARRANGE sel = selection();
     FINDTEXTEXW ft{};
     ft.lpstrText = g_fnd.what.c_str();
@@ -667,6 +867,12 @@ static bool sameText(const std::wstring& a, const std::wstring& b) {
 
 static void replaceOne() {
     if (g_fnd.what.empty()) return;
+    if (g_big) {
+        Pos a = std::min(bigview::caret(), bigview::anchor()), b = std::max(bigview::caret(), bigview::anchor());
+        if (b > a && b - a < (1 << 20) && sameText(g_big->text(a, b), g_fnd.what)) bigview::replaceSelection(g_fnd.with);
+        findNext(g_fnd.down);
+        return;
+    }
     CHARRANGE sel = selection();
     if (sel.cpMax > sel.cpMin && sameText(textRange(sel.cpMin, sel.cpMax), g_fnd.what))
         SendMessageW(g_edit, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(g_fnd.with.c_str()));
@@ -677,6 +883,18 @@ static bool isWordChar(wchar_t c) { return c == L'_' || IsCharAlphaNumericW(c); 
 
 static void replaceAll() {
     if (g_fnd.what.empty()) return;
+    if (g_big) {
+        HCURSOR old = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+        Pos n = g_big->replaceAll(findOpts(), g_fnd.with, [](double f) { return showProgress(L"Replacing\x2026", f); });
+        SetCursor(old);
+        if (n == 0) cannotFind();
+        if (n > 0) {
+            bigview::refresh();
+            updateTitle();
+        }
+        updateStatus();
+        return;
+    }
     std::wstring text = getText(), hay = text, needle = g_fnd.what;
     if (!g_fnd.matchCase) {
         CharLowerBuffW(hay.data(), static_cast<DWORD>(hay.size()));
@@ -745,7 +963,7 @@ static INT_PTR CALLBACK findProc(HWND d, UINT msg, WPARAM wp, LPARAM) {
         case IDC_FINDNEXT: readFindDialog(d); findNext(g_fnd.down); return TRUE;
         case IDC_REPLACE: readFindDialog(d); replaceOne(); return TRUE;
         case IDC_REPLACEALL: readFindDialog(d); replaceAll(); return TRUE;
-        case IDCANCEL: readFindDialog(d); ShowWindow(d, SW_HIDE); SetFocus(g_edit); return TRUE;
+        case IDCANCEL: readFindDialog(d); ShowWindow(d, SW_HIDE); SetFocus(editor()); return TRUE;
         }
         break;
     case WM_CLOSE:
@@ -789,10 +1007,18 @@ static void showFind(bool replace) {
     SetWindowPos(g_find, nullptr, 0, 0, full.cx, full.cy - dy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     SetWindowTextW(g_find, replace ? L"Replace" : L"Find");
     // seed with the selection when it is a short single line
-    CHARRANGE sel = selection();
-    if (sel.cpMax > sel.cpMin && sel.cpMax - sel.cpMin < 256) {
-        std::wstring s = textRange(sel.cpMin, sel.cpMax);
-        if (s.find(L'\r') == std::wstring::npos) g_fnd.what = s;
+    if (g_big) {
+        Pos a = std::min(bigview::caret(), bigview::anchor()), b = std::max(bigview::caret(), bigview::anchor());
+        if (b > a && b - a < 256) {
+            std::wstring s = g_big->text(a, b);
+            if (s.find_first_of(L"\r\n") == std::wstring::npos) g_fnd.what = s;
+        }
+    } else {
+        CHARRANGE sel = selection();
+        if (sel.cpMax > sel.cpMin && sel.cpMax - sel.cpMin < 256) {
+            std::wstring s = textRange(sel.cpMin, sel.cpMax);
+            if (s.find(L'\r') == std::wstring::npos) g_fnd.what = s;
+        }
     }
     SetDlgItemTextW(g_find, IDC_FINDWHAT, g_fnd.what.c_str());
     SetDlgItemTextW(g_find, IDC_REPLACEWITH, g_fnd.with.c_str());
@@ -825,6 +1051,25 @@ static INT_PTR CALLBACK gotoProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
         if (LOWORD(wp) == IDOK) {
             BOOL ok = FALSE;
             UINT line = GetDlgItemInt(d, IDC_LINE, &ok, FALSE);
+            if (g_big) {
+                if (!g_big->linesReady()) {
+                    std::wstring m = L"Lines are still being counted (" +
+                                     std::to_wstring(static_cast<int>(g_big->linesProgress() * 100)) + L"%). Try again in a moment.";
+                    MessageBoxW(d, m.c_str(), L"Anteckna - Go To Line", MB_OK | MB_ICONINFORMATION);
+                    return TRUE;
+                }
+                Pos p = ok && line >= 1 ? g_big->lineStartOf(static_cast<Pos>(line) - 1) : -1;
+                if (p < 0) {
+                    MessageBoxW(d, L"The line number is beyond the total number of lines.", L"Anteckna - Go To Line",
+                                MB_OK | MB_ICONINFORMATION);
+                    SetFocus(GetDlgItem(d, IDC_LINE));
+                    SendDlgItemMessageW(d, IDC_LINE, EM_SETSEL, 0, -1);
+                    return TRUE;
+                }
+                EndDialog(d, IDOK);
+                bigview::select(p, p);
+                return TRUE;
+            }
             long count = paragraphCount();
             if (!ok || line < 1 || static_cast<long>(line) > count) {
                 MessageBoxW(d, L"The line number is beyond the total number of lines.", L"Anteckna - Go To Line",
@@ -854,6 +1099,10 @@ static INT_PTR CALLBACK gotoProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 static long currentLine() {
+    if (g_big) {
+        Pos line = g_big->lineOf(bigview::caret());
+        return line < 0 ? 1 : static_cast<long>(std::min<Pos>(line + 1, LONG_MAX));
+    }
     long para = 1;
     CHARRANGE sel = selection();
     ITextRange* r = nullptr;
@@ -892,11 +1141,22 @@ static void pageSetup() {
 }
 
 // Lays the text (or a range of it) out on pages of a printer DC and prints it.
-static bool printOn(HDC dc, CHARRANGE range) {
+static bool printOn(HDC dc, CHARRANGE range, bool selectionOnly) {
     std::wstring title = displayName();
     DOCINFOW di{sizeof di};
     di.lpszDocName = title.c_str();
     if (StartDocW(dc, &di) <= 0) return GetLastError() == ERROR_CANCELLED;  // e.g. the PDF save prompt was cancelled
+    if (g_big) {
+        Pos a = 0, b = g_big->length();
+        if (selectionOnly) {
+            a = std::min(bigview::caret(), bigview::anchor());
+            b = std::max(bigview::caret(), bigview::anchor());
+        }
+        bool ok = bigview::print(dc, g_set.margins, a, b);
+        if (ok) EndDoc(dc);
+        else AbortDoc(dc);
+        return ok;
+    }
     int dpx = GetDeviceCaps(dc, LOGPIXELSX), dpy = GetDeviceCaps(dc, LOGPIXELSY);
     auto twX = [&](int px) { return MulDiv(px, 1440, dpx); };
     auto twY = [&](int px) { return MulDiv(px, 1440, dpy); };
@@ -931,15 +1191,16 @@ static void print() {
     pd.hwndOwner = g_wnd;
     pd.hDevMode = g_devMode;
     pd.hDevNames = g_devNames;
-    CHARRANGE sel = selection();
-    pd.Flags = PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOPAGENUMS | (sel.cpMax > sel.cpMin ? 0 : PD_NOSELECTION);
+    CHARRANGE sel = g_big ? CHARRANGE{0, 0} : selection();
+    bool hasSel = g_big ? bigview::caret() != bigview::anchor() : sel.cpMax > sel.cpMin;
+    pd.Flags = PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOPAGENUMS | (hasSel ? 0 : PD_NOSELECTION);
     if (!PrintDlgW(&pd)) {
         if (DWORD e = CommDlgExtendedError()) errorBox(L"The print dialog could not be opened (error " + std::to_wstring(e) + L").");
         return;
     }
     g_devMode = pd.hDevMode;
     g_devNames = pd.hDevNames;
-    bool ok = printOn(pd.hDC, (pd.Flags & PD_SELECTION) ? sel : CHARRANGE{0, -1});
+    bool ok = printOn(pd.hDC, (pd.Flags & PD_SELECTION) ? sel : CHARRANGE{0, -1}, (pd.Flags & PD_SELECTION) != 0);
     DeleteDC(pd.hDC);
     if (!ok) errorBox(L"Printing failed.");
 }
@@ -961,7 +1222,7 @@ static bool printDirect(const wchar_t* printer) {
         errorBox(printer ? std::wstring(L"Cannot find the printer \"") + printer + L"\"." : L"No default printer is set.");
         return false;
     }
-    bool ok = printOn(dc, CHARRANGE{0, -1});
+    bool ok = printOn(dc, CHARRANGE{0, -1}, false);
     DeleteDC(dc);
     if (!ok) errorBox(L"Printing failed.");
     return ok;
@@ -997,7 +1258,8 @@ static void insertTimeDate() {
     GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, nullptr, nullptr, t, 64);
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, nullptr, nullptr, d, 64, nullptr);
     std::wstring s = std::wstring(t) + L" " + d;
-    SendMessageW(g_edit, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(s.c_str()));
+    if (g_big) bigview::replaceSelection(s);
+    else SendMessageW(g_edit, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(s.c_str()));
 }
 
 static void newWindow() {
@@ -1016,7 +1278,11 @@ static void setFormat(Enc enc, Eol eol) {
     if (enc == g_enc && eol == g_eol) return;
     g_enc = enc;
     g_eol = eol;
-    SendMessageW(g_edit, EM_SETMODIFY, TRUE, 0);  // the file on disk no longer matches
+    // the file on disk no longer matches
+    if (g_big) {
+        g_big->setModified();
+        bigview::setEol(eolText(eol));
+    } else SendMessageW(g_edit, EM_SETMODIFY, TRUE, 0);
     updateTitle();
     updateStatus();
 }
@@ -1031,12 +1297,12 @@ static void command(int id) {
     case CM_PAGESETUP: pageSetup(); break;
     case CM_PRINT: print(); break;
     case CM_EXIT: PostMessageW(g_wnd, WM_CLOSE, 0, 0); break;
-    case CM_UNDO: SendMessageW(g_edit, EM_UNDO, 0, 0); break;
-    case CM_REDO: SendMessageW(g_edit, EM_REDO, 0, 0); break;
-    case CM_CUT: SendMessageW(g_edit, WM_CUT, 0, 0); break;
-    case CM_COPY: SendMessageW(g_edit, WM_COPY, 0, 0); break;
-    case CM_PASTE: SendMessageW(g_edit, EM_PASTESPECIAL, CF_UNICODETEXT, 0); break;
-    case CM_DELETE: SendMessageW(g_edit, WM_CLEAR, 0, 0); break;
+    case CM_UNDO: if (g_big) bigview::undo(); else SendMessageW(g_edit, EM_UNDO, 0, 0); break;
+    case CM_REDO: if (g_big) bigview::redo(); else SendMessageW(g_edit, EM_REDO, 0, 0); break;
+    case CM_CUT: if (g_big) bigview::cut(); else SendMessageW(g_edit, WM_CUT, 0, 0); break;
+    case CM_COPY: if (g_big) bigview::copy(); else SendMessageW(g_edit, WM_COPY, 0, 0); break;
+    case CM_PASTE: if (g_big) bigview::paste(); else SendMessageW(g_edit, EM_PASTESPECIAL, CF_UNICODETEXT, 0); break;
+    case CM_DELETE: if (g_big) bigview::clear(); else SendMessageW(g_edit, WM_CLEAR, 0, 0); break;
     case CM_FIND: showFind(false); break;
     case CM_REPLACE: showFind(true); break;
     case CM_FINDNEXT:
@@ -1047,12 +1313,14 @@ static void command(int id) {
     case CM_GOTO:
         DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_GOTO), g_wnd, gotoProc, currentLine());
         break;
-    case CM_SELECTALL: SendMessageW(g_edit, EM_SETSEL, 0, -1); break;
+    case CM_SELECTALL: if (g_big) bigview::selectAll(); else SendMessageW(g_edit, EM_SETSEL, 0, -1); break;
     case CM_TIMEDATE: insertTimeDate(); break;
     case CM_WORDWRAP: g_set.wrap = !g_set.wrap; applyWrap(); saveSettings(); break;
     case CM_FONT: chooseFont(); break;
     case CM_EOL_CRLF: case CM_EOL_LF: case CM_EOL_CR:
+        g_eolChanged = true;  // even the same choice converts a mixed file
         setFormat(g_enc, static_cast<Eol>(id - CM_EOL_CRLF));
+        if (g_big) g_big->setModified(), updateTitle();
         break;
     case CM_ENC_UTF8: case CM_ENC_UTF8BOM: case CM_ENC_UTF16LE: case CM_ENC_UTF16BE: case CM_ENC_ANSI:
         setFormat(static_cast<Enc>(id - CM_ENC_UTF8), g_eol);
@@ -1067,22 +1335,23 @@ static void command(int id) {
         saveSettings();
         break;
     case CM_ABOUT:
-        MessageBoxW(g_wnd, L"Anteckna 1.0.0\n\nA small, fast text editor for Windows.", L"About Anteckna",
+        MessageBoxW(g_wnd, L"Anteckna 1.1.0\n\nA small, fast text editor for Windows.", L"About Anteckna",
                     MB_OK | MB_ICONINFORMATION);
         break;
     }
-    SetFocus(g_edit);
+    SetFocus(editor());
     if (g_find && IsWindowVisible(g_find) && (id == CM_FIND || id == CM_REPLACE)) SetFocus(GetDlgItem(g_find, IDC_FINDWHAT));
 }
 
 static void initMenu(HMENU m) {
-    CHARRANGE sel = selection();
+    CHARRANGE sel = g_big ? CHARRANGE{0, 0} : selection();
+    bool hasSel = g_big ? bigview::caret() != bigview::anchor() : sel.cpMax > sel.cpMin;
     auto enable = [&](int id, bool on) { EnableMenuItem(m, id, MF_BYCOMMAND | (on ? MF_ENABLED : MF_GRAYED)); };
-    enable(CM_UNDO, SendMessageW(g_edit, EM_CANUNDO, 0, 0) != 0);
-    enable(CM_REDO, SendMessageW(g_edit, EM_CANREDO, 0, 0) != 0);
-    enable(CM_CUT, sel.cpMax > sel.cpMin);
-    enable(CM_COPY, sel.cpMax > sel.cpMin);
-    enable(CM_DELETE, sel.cpMax > sel.cpMin);
+    enable(CM_UNDO, g_big ? g_big->canUndo() : SendMessageW(g_edit, EM_CANUNDO, 0, 0) != 0);
+    enable(CM_REDO, g_big ? g_big->canRedo() : SendMessageW(g_edit, EM_CANREDO, 0, 0) != 0);
+    enable(CM_CUT, hasSel);
+    enable(CM_COPY, hasSel);
+    enable(CM_DELETE, hasSel);
     enable(CM_PASTE, IsClipboardFormatAvailable(CF_UNICODETEXT) != 0);
     CheckMenuItem(m, CM_WORDWRAP, MF_BYCOMMAND | (g_set.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(m, CM_STATUSBAR, MF_BYCOMMAND | (g_set.status ? MF_CHECKED : MF_UNCHECKED));
@@ -1156,6 +1425,7 @@ static void createEditor(HWND h) {
     }
     DragAcceptFiles(g_edit, TRUE);
     SetWindowSubclass(g_edit, editProc, 1, 0);
+    g_view = bigview::create(h, kViewId);
 }
 
 static void openDropped(HDROP drop) {
@@ -1183,7 +1453,17 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         layout();
         return 0;
     case WM_SETFOCUS:
-        SetFocus(g_edit);
+        SetFocus(editor());
+        return 0;
+    case WM_TIMER:
+        if (wp == kRecentTimer) {
+            KillTimer(h, kRecentTimer);
+            SHAddToRecentDocs(SHARD_PATHW, g_recent.c_str());
+        }
+        if (wp == kIndexTimer) {  // line counting runs in the background; show its progress
+            if (!g_big || g_big->linesReady()) KillTimer(h, kIndexTimer);
+            updateStatus();
+        }
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -1200,6 +1480,11 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (isModified() != g_shownModified) updateTitle();
                 updateStatus();
             }
+            return 0;
+        }
+        if (reinterpret_cast<HWND>(lp) == g_view) {
+            if (HIWORD(wp) == EN_CHANGE && isModified() != g_shownModified) updateTitle();
+            updateStatus();
             return 0;
         }
         command(LOWORD(wp));
@@ -1224,6 +1509,7 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DPICHANGED: {
         g_dpi = HIWORD(wp);
         makeUiFont();
+        pushLook();
         auto* r = reinterpret_cast<RECT*>(lp);
         SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         layout();

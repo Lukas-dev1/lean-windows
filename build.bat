@@ -11,6 +11,6 @@ cl %FLAGS% /Fo:build\ src\text.cpp src\doc.cpp src\test.cpp src\doctest.cpp || e
 link /nologo /out:build\test.exe build\test.obj build\doctest.obj build\text.obj build\doc.obj || exit /b 1
 build\test.exe || exit /b 1
 rc /nologo /fo build\anteckna.res src\anteckna.rc || exit /b 1
-cl %FLAGS% /Fo:build\ src\main.cpp || exit /b 1
-link /nologo /SUBSYSTEM:WINDOWS /MANIFEST:NO /OPT:REF /OPT:ICF /out:build\anteckna.exe build\main.obj build\text.obj build\anteckna.res || exit /b 1
+cl %FLAGS% /Fo:build\ src\main.cpp src\bigview.cpp || exit /b 1
+link /nologo /SUBSYSTEM:WINDOWS /MANIFEST:NO /OPT:REF /OPT:ICF /out:build\anteckna.exe build\main.obj build\bigview.obj build\text.obj build\doc.obj build\anteckna.res || exit /b 1
 echo built build\anteckna.exe
