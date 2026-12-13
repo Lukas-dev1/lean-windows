@@ -2,12 +2,15 @@
 #include "text.h"
 #include <cstdio>
 
+int docTests();  // doctest.cpp
+
 static int fails = 0, checks = 0;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
 static std::string bytes(const char* s, size_t n) { return std::string(s, n); }
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
     // detection
     CHECK(detectEncoding("") == Enc::Utf8);
     CHECK(detectEncoding("hello") == Enc::Utf8);
@@ -83,7 +86,7 @@ int main() {
     Decoded bigBack = decodeFile(bigFile);
     CHECK(bigBack.text == big && bigBack.eol == Eol::Crlf && bigBack.enc == Enc::Utf8);
 
-    if (fails) { printf("%d of %d checks failed\n", fails, checks); return 1; }
-    printf("all %d checks passed\n", checks);
-    return 0;
+    if (fails) printf("%d of %d checks failed\n", fails, checks);
+    else printf("all %d checks passed\n", checks);
+    return docTests() || fails ? 1 : 0;
 }

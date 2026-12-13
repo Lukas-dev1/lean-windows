@@ -7,8 +7,8 @@ for /f "usebackq delims=" %%i in (`call "%VSWHERE%" -latest -products * -require
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 || exit /b 1
 if not exist build mkdir build
 set FLAGS=/nologo /c /O1 /MT /EHsc /utf-8 /std:c++20 /W4 /DNOMINMAX /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS
-cl %FLAGS% /Fo:build\ src\text.cpp src\test.cpp || exit /b 1
-link /nologo /out:build\test.exe build\test.obj build\text.obj || exit /b 1
+cl %FLAGS% /Fo:build\ src\text.cpp src\doc.cpp src\test.cpp src\doctest.cpp || exit /b 1
+link /nologo /out:build\test.exe build\test.obj build\doctest.obj build\text.obj build\doc.obj || exit /b 1
 build\test.exe || exit /b 1
 rc /nologo /fo build\anteckna.res src\anteckna.rc || exit /b 1
 cl %FLAGS% /Fo:build\ src\main.cpp || exit /b 1
