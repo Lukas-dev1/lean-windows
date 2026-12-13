@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdio>
 #include <windows.h>
+#include <algorithm>
+#include <cstring>
 
 static int fails;
 static Workbook wb;
@@ -47,8 +49,34 @@ static void eq(const std::string &got, const std::string &want, const char *what
     if (got != want) { printf("FAIL %s: got [%s] want [%s]\n", what, got.c_str(), want.c_str()); fails++; }
 }
 
-int main() {
+// --dump file.xlsx prints every cell (for comparing with Excel); --save file.xlsx keeps the sample workbook.
+static int dump(const char *path) {
+    Workbook w;
+    std::string err;
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+    std::wstring p(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, &p[0], n);
+    p.resize(n - 1);
+    if (!loadXlsx(p, w, err)) { printf("load failed: %s\n", err.c_str()); return 1; }
+    w.recalc();
+    for (auto &sh : w.sheets) {
+        std::vector<uint64_t> keys;
+        for (auto &kv : sh.cells) keys.push_back(kv.first);
+        std::sort(keys.begin(), keys.end());
+        for (auto k : keys) {
+            const Cell &c = sh.cells.at(k);
+            if (c.v.t == VT::Empty && c.f.empty()) continue;
+            printf("%s!%s\t%s\t%s\t%s\n", sh.name.c_str(), cellName(krow(k), kcol(k)).c_str(), c.f.c_str(), show(c.v).c_str(),
+                   formatValue(c.v, w.styles[c.style].fmt).c_str());
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
+    if (argc == 3 && strcmp(argv[1], "--dump") == 0) return dump(argv[2]);
+    const char *keep = argc == 3 && strcmp(argv[1], "--save") == 0 ? argv[2] : nullptr;
     wb.sheets.resize(2);
     wb.sheets[0].name = "Sheet1";
     wb.sheets[1].name = "Data Sheet";
@@ -264,6 +292,13 @@ int main() {
             const Cell *e3 = w3.sheets[0].get(2, 4), *b2 = w3.sheets[0].get(1, 1);
             if (delim != ',' || !e3 || e3->v.s != "Text, with \"quotes\"") { printf("FAIL csv quoting\n"); fails++; }
             if (!b2 || b2->v.t != VT::Num || b2->v.n != 20) { printf("FAIL csv number\n"); fails++; }
+        }
+        if (keep) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, keep, -1, nullptr, 0);
+            std::wstring k(n, 0);
+            MultiByteToWideChar(CP_UTF8, 0, keep, -1, &k[0], n);
+            k.resize(n - 1);
+            MoveFileExW(x.c_str(), k.c_str(), MOVEFILE_REPLACE_EXISTING);
         }
         DeleteFileW(x.c_str());
         DeleteFileW(c.c_str());
