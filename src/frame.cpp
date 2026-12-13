@@ -866,6 +866,7 @@ static void paintThumbs() {
         g_d2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(), 96, 96),
                                       D2D1::HwndRenderTargetProperties(app.thumbs, D2D1::SizeU(rc.right, rc.bottom)), &thumbRt);
         thumbRend.reset(thumbRt.Get());
+        thumbRend.maxImage = 480;
         thumbCache.clear();
         if (!thumbRt) return;
     }
@@ -886,13 +887,15 @@ static void paintThumbs() {
         if (tc.slide != &s || tc.version != s.version || tc.w != w || !tc.bmp) {
             ComPtr<ID2D1BitmapRenderTarget> brt;
             if (SUCCEEDED(thumbRt->CreateCompatibleRenderTarget(D2D1::SizeF((float)w, (float)h), &brt))) {
-                Renderer rr;
-                rr.reset(brt.Get());
+                // a compatible target shares the pane's resources, so pictures and brushes are created once
+                thumbRend.rt = brt.Get();
+                thumbRend.editView = false;
                 brt->BeginDraw();
                 brt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
                 float sc = w / pt(app.deck.cx);
-                drawSlide(rr, app.deck, s, i + 1, D2D1::Matrix3x2F::Scale(sc, sc));
+                drawSlide(thumbRend, app.deck, s, i + 1, D2D1::Matrix3x2F::Scale(sc, sc));
                 brt->EndDraw();
+                thumbRend.rt = thumbRt.Get();
                 brt->GetBitmap(&tc.bmp);
                 tc.slide = &s;
                 tc.version = s.version;

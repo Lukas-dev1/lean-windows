@@ -21,6 +21,7 @@ struct Renderer {
     bool editView = false;                              // placeholder prompts and outlines
     const Shape *editing = nullptr;                     // no prompt for the placeholder being typed in
     unsigned gen = 0;                                   // image cache generation the bitmaps belong to
+    UINT maxImage = 0;                                  // pictures are scaled down to this many pixels (0 = full size)
     std::map<std::string, ComPtr<ID2D1Bitmap>> bitmaps;
     std::map<uint64_t, ComPtr<ID2D1SolidColorBrush>> brushes;
     void reset(ID2D1RenderTarget *t) { rt = t; bitmaps.clear(); brushes.clear(); }

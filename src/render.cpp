@@ -229,7 +229,14 @@ static ID2D1Bitmap *bitmapFor(Renderer &r, const Deck &d, const std::string &par
         src = base && duo.size() == 2 ? duotoneImage(base.Get(), duo[0], duo[1]) : base;
     }
     ComPtr<ID2D1Bitmap> bm;
-    if (src) r.rt->CreateBitmapFromWicBitmap(src.Get(), &bm);
+    ComPtr<IWICBitmapSource> use = src;
+    UINT w = 0, h = 0;
+    if (src && r.maxImage && SUCCEEDED(src->GetSize(&w, &h)) && std::max(w, h) > r.maxImage) {   // thumbnails need little detail
+        double s = (double)r.maxImage / std::max(w, h);
+        ComPtr<IWICBitmapScaler> sc;
+        if (SUCCEEDED(g_wic->CreateBitmapScaler(&sc)) && SUCCEEDED(sc->Initialize(src.Get(), std::max(1u, (UINT)(w * s)), std::max(1u, (UINT)(h * s)), WICBitmapInterpolationModeFant))) use = sc;
+    }
+    if (use) r.rt->CreateBitmapFromWicBitmap(use.Get(), &bm);
     r.bitmaps[key] = bm;
     return bm.Get();
 }
