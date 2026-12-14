@@ -1,0 +1,77 @@
+#include <windows.h>
+#include "resource.h"
+
+IDI_APP ICON "hitta.ico"
+1 RT_MANIFEST "hitta.manifest"
+
+IDR_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&Open\tEnter", CM_OPEN
+        MENUITEM "Open &folder location\tCtrl+Enter", CM_OPENFOLDER
+        MENUITEM "&Copy full path\tCtrl+Shift+C", CM_COPYPATH
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit", CM_EXIT
+    END
+    POPUP "&Search"
+    BEGIN
+        MENUITEM "&Search box\tCtrl+F", CM_FOCUSSEARCH
+        MENUITEM SEPARATOR
+        MENUITEM "Match &case\tCtrl+I", CM_MATCHCASE
+        MENUITEM "Match &path\tCtrl+U", CM_MATCHPATH
+        MENUITEM "&Regular expressions\tCtrl+R", CM_REGEX
+    END
+    POPUP "&Index"
+    BEGIN
+        POPUP "&Drives"
+        BEGIN
+            MENUITEM "(none)", CM_DRIVE0, GRAYED
+        END
+        MENUITEM "&Rebuild index\tF5", CM_RESCAN
+        MENUITEM "Run as &administrator for full-speed index", CM_RUNADMIN
+        MENUITEM SEPARATOR
+        MENUITEM "&Global hotkey Ctrl+Alt+Space (keeps Hitta in the tray)", CM_HOTKEY
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&Search syntax\tF1", CM_SYNTAX
+        MENUITEM "&About Hitta", CM_ABOUT
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "F", CM_FOCUSSEARCH, VIRTKEY, CONTROL
+    "L", CM_FOCUSSEARCH, VIRTKEY, CONTROL
+    "I", CM_MATCHCASE, VIRTKEY, CONTROL
+    "U", CM_MATCHPATH, VIRTKEY, CONTROL
+    "R", CM_REGEX, VIRTKEY, CONTROL
+    "C", CM_COPYPATH, VIRTKEY, CONTROL, SHIFT
+    VK_F5, CM_RESCAN, VIRTKEY
+    VK_F1, CM_SYNTAX, VIRTKEY
+    VK_RETURN, CM_OPENFOLDER, VIRTKEY, CONTROL
+END
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Hitta - instant file search"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductName", "Hitta"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "OriginalFilename", "hitta.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
