@@ -10,3 +10,7 @@ set FLAGS=/nologo /c /O2 /MT /EHsc /utf-8 /std:c++20 /W4 /DNOMINMAX /DUNICODE /D
 cl %FLAGS% /Fo:build\ src\logic.cpp src\test.cpp || exit /b 1
 link /nologo /out:build\test.exe build\test.obj build\logic.obj shlwapi.lib || exit /b 1
 build\test.exe || exit /b 1
+rc /nologo /fo build\bildvy.res src\bildvy.rc || exit /b 1
+cl %FLAGS% /Fo:build\ src\imaging.cpp src\main.cpp || exit /b 1
+link /nologo /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /OPT:REF /OPT:ICF /out:build\bildvy.exe build\main.obj build\imaging.obj build\logic.obj build\bildvy.res || exit /b 1
+echo built build\bildvy.exe
