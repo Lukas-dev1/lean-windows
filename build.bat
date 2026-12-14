@@ -12,4 +12,7 @@ cl %FLAGS% /W4 /Fo:build\ src\zip.cpp src\libarc.cpp src\test.cpp || exit /b 1
 set CORE=build\zip.obj build\libarc.obj build\miniz.obj
 link /nologo /out:build\test.exe build\test.obj %CORE% || exit /b 1
 build\test.exe || exit /b 1
-echo built build\test.exe
+rc /nologo /fo build\packa.res src\packa.rc || exit /b 1
+cl %FLAGS% /W4 /Fo:build\ src\main.cpp || exit /b 1
+link /nologo /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /OPT:REF /OPT:ICF /out:build\packa.exe build\main.obj %CORE% build\packa.res user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib comdlg32.lib uuid.lib || exit /b 1
+echo built build\packa.exe

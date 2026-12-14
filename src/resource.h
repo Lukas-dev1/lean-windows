@@ -1,0 +1,29 @@
+#pragma once
+#define IDI_APP 1
+#define IDD_PASSWORD 200
+#define IDC_PW 201
+#define IDC_PWTEXT 202
+#define IDC_SHOWPW 203
+
+#define CM_OPEN 100
+#define CM_NEWFILES 101
+#define CM_NEWFOLDER 102
+#define CM_EXTRACTHERE 103
+#define CM_EXTRACTTO 104
+#define CM_ADD 105
+#define CM_ADDFOLDER 106
+#define CM_DELETE 107
+#define CM_TEST 108
+#define CM_CLOSE 109
+#define CM_EXIT 110
+#define CM_SELECTALL 111
+#define CM_UP 112
+#define CM_OPENITEM 113
+#define CM_LEVEL0 120
+#define CM_LEVEL1 121
+#define CM_LEVEL6 122
+#define CM_LEVEL9 123
+#define CM_OPENAFTER 130
+#define CM_SHELLMENU 131
+#define CM_ABOUT 140
+#define CM_MORE 150
