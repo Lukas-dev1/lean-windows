@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3d7fe0"/>
+      <stop offset="1" stop-color="#1c4c9c"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <!-- page with a folded corner -->
+  <path d="M64 40h92l40 40v136a12 12 0 0 1-12 12H64a12 12 0 0 1-12-12V52a12 12 0 0 1 12-12z" fill="#f5f8fe"/>
+  <path d="M156 40v28a12 12 0 0 0 12 12h28z" fill="#bcd0f2"/>
+  <!-- heading and text lines -->
+  <rect x="76" y="92" width="72" height="14" rx="7" fill="#1c4c9c"/>
+  <g fill="#8fabd9">
+    <rect x="76" y="122" width="104" height="10" rx="5"/>
+    <rect x="76" y="144" width="104" height="10" rx="5"/>
+    <rect x="76" y="166" width="104" height="10" rx="5"/>
+    <rect x="76" y="188" width="64" height="10" rx="5"/>
+  </g>
+</svg>
