@@ -1,0 +1,8 @@
+* text=auto
+*.bat eol=crlf
+*.cmd eol=crlf
+*.ico binary
+*.png binary
+*.dll binary
+*.lib binary
+apps/*/vendor/** -diff linguist-vendored
