@@ -236,9 +236,14 @@ bool loadXlsx(const std::wstring &path, Workbook &wb, std::string &err) {
     {
         pugi::xml_document d;
         if (zip.xml("_rels/.rels", d))
-            for (auto r : d.child("Relationships").children("Relationship"))
-                if (std::string(r.attribute("Type").value()).find("/officeDocument") != std::string::npos)
+            for (auto r : d.child("Relationships").children("Relationship")) {
+                // match the type's last segment exactly: ".../officeDocument/2006/relationships/extended-properties" also contains "/officeDocument"
+                std::string type = r.attribute("Type").value();
+                if (type.size() >= 15 && type.compare(type.size() - 15, 15, "/officeDocument") == 0) {
                     wbPath = resolve("", r.attribute("Target").value());
+                    break;
+                }
+            }
     }
     pugi::xml_document wdoc;
     if (!zip.xml(wbPath, wdoc)) {
