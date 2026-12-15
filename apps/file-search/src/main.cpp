@@ -1257,10 +1257,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     std::wstring initial;
-    bool waitForOld = false;
+    bool waitForOld = false, background = false;
     for (int i = 1; i < argc; i++) {
         if (!wcscmp(argv[i], L"--offscreen")) g_offscreen = true;  // test runs: never take focus, never move into view
         else if (!wcscmp(argv[i], L"--restart")) waitForOld = true;  // relaunched elevated: the old instance is exiting
+        else if (!wcscmp(argv[i], L"--background")) background = true;  // started at sign-in: wait in the tray
         else initial += (initial.empty() ? L"" : L" ") + std::wstring(argv[i]);  // hitta.exe some words = search for them
     }
     LocalFree(argv);
@@ -1316,6 +1317,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
         UINT d = GetDpiForWindow(h);
         SetWindowPos(h, nullptr, -6000, -6000, MulDiv(1000, d, 96), MulDiv(640, d, 96), SWP_NOZORDER | SWP_NOACTIVATE);
         ShowWindow(h, SW_SHOWNOACTIVATE);
+    } else if (background && g_set.hotkey) {
+        if (havePlace) wp.showCmd = SW_HIDE, SetWindowPlacement(h, &wp);  // Ctrl+Alt+Space or the tray icon shows it
     } else {
         if (havePlace) {
             wp.showCmd = wp.showCmd == SW_SHOWMAXIMIZED ? SW_SHOWMAXIMIZED : show == SW_SHOWMINNOACTIVE ? show : SW_SHOWNORMAL;

@@ -1812,10 +1812,11 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 // ---------------------------------------------------------------- startup
 
 static int g_argMode = -1, g_argDelay = 0;
+static bool g_argBackground = false;  // /background: started at sign-in, wait in the tray
 static std::wstring g_argFile;
 
 static void parseArgs(int argc, wchar_t **argv) {
-    g_argMode = -1, g_argDelay = 0, g_argFile.clear();
+    g_argMode = -1, g_argDelay = 0, g_argFile.clear(), g_argBackground = false;
     for (int i = 1; i < argc; i++) {
         std::wstring a = argv[i];
         std::wstring l = a;
@@ -1825,6 +1826,7 @@ static void parseArgs(int argc, wchar_t **argv) {
         else if (l == L"/full" || l == L"--full" || l == L"/fullscreen") g_argMode = MODE_FULL;
         else if (l == L"/free" || l == L"--free" || l == L"/freeform") g_argMode = MODE_FREE;
         else if ((l == L"/delay" || l == L"--delay") && i + 1 < argc) g_argDelay = std::clamp(_wtoi(argv[++i]), 0, 60);
+        else if (l == L"/background" || l == L"--background") g_argBackground = true;
         else if (l == L"--test") g_test = true;
         else if (l == L"--test-frame" && i + 1 < argc) loadImageFile(argv[++i], g_testFrame);
         else if (l == L"--test-windows" && i + 1 < argc) {
@@ -1853,7 +1855,7 @@ static void handleArgs(int argc, wchar_t **argv, bool fromOtherInstance) {
     } else if (!g_argFile.empty()) {
         if (confirmDiscard()) openFile(g_argFile);
         showMain(true);
-    } else
+    } else if (!(g_argBackground && S.tray))
         showMain(true);
 }
 

@@ -1576,6 +1576,25 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, msg, wp, lp);
 }
 
+// Skips one command-line token the way CommandLineToArgvW splits the program name, then the blanks after it.
+static const wchar_t* skipArg(const wchar_t* s) {
+    while (*s == L' ' || *s == L'\t') s++;
+    if (*s == L'"') {
+        s++;
+        while (*s && *s != L'"') s++;
+        if (*s) s++;
+    }
+    while (*s && *s != L' ' && *s != L'\t') s++;
+    while (*s == L' ' || *s == L'\t') s++;
+    return s;
+}
+
+static bool isNotepadExe(const wchar_t* a) {
+    const wchar_t* b = wcsrchr(a, L'\\');
+    b = b ? b + 1 : a;
+    return !_wcsicmp(b, L"notepad.exe") || !_wcsicmp(b, L"notepad");
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     g_inst = inst;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1599,17 +1618,29 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (!h) return 1;
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    // As notepad.exe's replacement (an Image File Execution Options "Debugger"), Windows starts
+    // `anteckna.exe <notepad's own command line>`: skip that notepad.exe token.
+    const wchar_t* rest = skipArg(GetCommandLineW());
+    int first = 1;
+    if (argv && argc > 1 && isNotepadExe(argv[1])) first = 2, rest = skipArg(rest);
     // anteckna [file] | /p file | /pt file printer
-    int fileArg = 1;
+    int fileArg = first;
     const wchar_t* printer = nullptr;
     bool printOnly = false;
-    if (argv && argc > 2 && !_wcsicmp(argv[1], L"/p")) printOnly = true, fileArg = 2;
-    else if (argv && argc > 3 && !_wcsicmp(argv[1], L"/pt")) printOnly = true, fileArg = 2, printer = argv[3];
+    if (argv && argc > first + 1 && !_wcsicmp(argv[first], L"/p")) printOnly = true, fileArg = first + 1;
+    else if (argv && argc > first + 2 && !_wcsicmp(argv[first], L"/pt"))
+        printOnly = true, fileArg = first + 1, printer = argv[first + 2];
     std::wstring path;
     if (argv && argc > fileArg) {
+        std::wstring arg = argv[fileArg];
+        if (!printOnly && argc > fileArg + 1) {  // like Notepad: `notepad C:\my notes.txt` without quotes
+            std::wstring all = rest;
+            while (!all.empty() && iswspace(all.back())) all.pop_back();
+            if (GetFileAttributesW(all.c_str()) != INVALID_FILE_ATTRIBUTES) arg = all;
+        }
         wchar_t full[32768];
-        DWORD n = GetFullPathNameW(argv[fileArg], 32768, full, nullptr);
-        path = n && n < 32768 ? full : argv[fileArg];
+        DWORD n = GetFullPathNameW(arg.c_str(), 32768, full, nullptr);
+        path = n && n < 32768 ? full : arg;
     }
     if (printOnly) {
         int rc = openFile(path) && printDirect(printer) ? 0 : 1;
