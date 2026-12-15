@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Dokvy: a page with a folded corner and a signature stroke -->
+  <path d="M56 16h104l56 56v152a16 16 0 0 1-16 16H56a16 16 0 0 1-16-16V32a16 16 0 0 1 16-16z" fill="#d9302c"/>
+  <path d="M160 16v40a16 16 0 0 0 16 16h40z" fill="#f08a84"/>
+  <rect x="68" y="92" width="96" height="12" rx="6" fill="#ffffff" opacity=".85"/>
+  <rect x="68" y="120" width="120" height="12" rx="6" fill="#ffffff" opacity=".85"/>
+  <path d="M66 196c14-26 26-38 32-30s-10 30-2 30 18-34 28-30-4 26 6 26 16-16 24-18 6 12 14 12 14-6 20-10"
+        fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
