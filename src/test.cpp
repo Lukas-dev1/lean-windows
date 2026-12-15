@@ -1,6 +1,9 @@
 // Self-test for the pure logic. Run by build.bat; exits non-zero on the first failure.
 #include "app.h"
+#include "nvml.h"
 #include <cstdio>
+#include <cstring>
+#include <windows.h>
 
 static int fails = 0;
 static void check(bool ok, const char* what, int line) {
@@ -17,7 +20,20 @@ static Row item(const wchar_t* name, double v, const wchar_t* key) {
     return r;
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "--nvml")) {  // manual check against nvidia-smi: test.exe --nvml
+        std::vector<NvGpu> nv;
+        for (int i = 0; i < 5; i++) {
+            if (!nvmlRead(nv)) { puts("NVML not available"); return 0; }
+            for (auto& g : nv) {
+                printf("%ls: %u %%", g.name.c_str(), g.util);
+                for (auto& [pid, sm] : g.procs) printf("  pid %u: %u %%", pid, sm);
+                puts("");
+            }
+            Sleep(1000);
+        }
+        return 0;
+    }
     // Formatting with Swedish separators
     g_dec = L','; g_grp = 0xA0;
     EQ(fmtFixed(1.26, 1), L"1,3");
