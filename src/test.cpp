@@ -1,5 +1,6 @@
 // test.cpp - engine, format and file round-trip self-test. Exit code = number of failures.
 #include "model.h"
+#include "../vendor/miniz.h"
 #include <cmath>
 #include <cstdio>
 #include <windows.h>
@@ -283,6 +284,34 @@ int main(int argc, char **argv) {
             if (w2.sheets[0].merges.size() != 1 || w2.sheets[0].freezeR != 1) { printf("FAIL xlsx merge/freeze\n"); fails++; }
             const Cell *e3 = w2.sheets[0].get(2, 4);
             if (!e3 || e3->v.s != "Text, with \"quotes\"") { printf("FAIL xlsx text\n"); fails++; }
+        }
+        {   // openpyxl-style package: extended-properties listed after the workbook, absolute targets, inline strings
+            mz_zip_archive z{};
+            mz_zip_writer_init_heap(&z, 0, 0);
+            auto add = [&](const char *n, const char *s) { mz_zip_writer_add_mem(&z, n, s, strlen(s), MZ_DEFAULT_COMPRESSION); };
+            add("_rels/.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                "<Relationship Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\" Id=\"rId1\"/>"
+                "<Relationship Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties\" Target=\"docProps/app.xml\" Id=\"rId3\"/></Relationships>");
+            add("docProps/app.xml", "<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\"/>");
+            add("xl/workbook.xml", "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheets>"
+                "<sheet xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" name=\"L\xC3\xA4s f\xC3\xB6rst\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+            add("xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                "<Relationship Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"/xl/worksheets/sheet1.xml\" Id=\"rId1\"/></Relationships>");
+            add("xl/worksheets/sheet1.xml", "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>"
+                "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>hej</t></is></c><c r=\"B1\"><v>7</v></c></row></sheetData></worksheet>");
+            void *buf; size_t n;
+            mz_zip_writer_finalize_heap_archive(&z, &buf, &n);
+            std::wstring o = std::wstring(dir) + L"kalkylark_openpyxl.xlsx";
+            HANDLE h = CreateFileW(o.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+            DWORD wr; WriteFile(h, buf, (DWORD)n, &wr, nullptr); CloseHandle(h);
+            mz_zip_writer_end(&z);
+            Workbook w4;
+            if (!loadXlsx(o, w4, err)) { printf("FAIL openpyxl-style load: %s\n", err.c_str()); fails++; }
+            else {
+                const Cell *a = w4.sheets[0].get(0, 0), *b = w4.sheets[0].get(0, 1);
+                if (w4.sheets[0].name != "L\xC3\xA4s f\xC3\xB6rst" || !a || a->v.s != "hej" || !b || b->v.n != 7) { printf("FAIL openpyxl-style content\n"); fails++; }
+            }
+            DeleteFileW(o.c_str());
         }
         if (!saveCsv(c, wb, 0, ',', err)) { printf("FAIL save csv: %s\n", err.c_str()); fails++; }
         Workbook w3;
