@@ -1,0 +1,49 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick the version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "LW_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "LW_VERSION=0.0.0-ci.${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build every app and the setup, run every self-test
+        shell: cmd
+        run: build.bat
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lean-windows-${{ env.LW_VERSION }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.txt
+            dist/*.ps1
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          dist/lean-windows-setup.exe "dist/lean-windows-$LW_VERSION-x64.zip" dist/SHA256SUMS.txt dist/install.ps1
+          --title "Lean Windows $LW_VERSION" --notes-file .github/release-notes.md
