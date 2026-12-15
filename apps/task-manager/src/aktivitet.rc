@@ -1,0 +1,54 @@
+#include <windows.h>
+#include <commctrl.h>
+#include "resource.h"
+
+IDI_APP ICON "aktivitet.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Aktivitet"
+            VALUE "ProductName", "Aktivitet"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "OriginalFilename", "aktivitet.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+IDD_RUN DIALOGEX 0, 0, 280, 108
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Create new task"
+FONT 9, "Segoe UI"
+BEGIN
+    ICON IDI_APP, -1, 8, 8, 20, 20
+    LTEXT "Type the name of a program, folder, document, or Internet resource, and Windows will open it for you.", -1, 36, 8, 236, 20
+    LTEXT "&Open:", -1, 8, 38, 26, 8
+    EDITTEXT IDC_RUNCMD, 36, 36, 236, 13, ES_AUTOHSCROLL
+    AUTOCHECKBOX "Create this task with &administrative privileges.", IDC_RUNADMIN, 36, 56, 236, 10
+    DEFPUSHBUTTON "OK", IDOK, 112, 86, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 166, 86, 50, 14
+    PUSHBUTTON "&Browse...", IDC_BROWSE, 222, 86, 50, 14
+END
+
+IDD_AFFINITY DIALOGEX 0, 0, 200, 196
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Processor affinity"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_AFFTEXT, 8, 8, 184, 16
+    CONTROL "", IDC_CPULIST, "SysListView32", LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 8, 28, 184, 140
+    DEFPUSHBUTTON "OK", IDOK, 88, 174, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 142, 174, 50, 14
+END
