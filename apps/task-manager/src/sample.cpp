@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "app.h"
+#include "nvml.h"
 #include <winternl.h>
 #include <psapi.h>
 #include <pdh.h>
@@ -415,6 +416,7 @@ void sampleWantPdh() {
             PdhCollectQueryData(s_query);
         }
         gpuStatic(s_newGpus);
+        nvmlOpen();  // loads the NVIDIA driver's library here, off the UI thread
         if (!s_newGpus.empty() && !PdhOpenQueryW(nullptr, 0, &s_gpuQuery)) {
             PdhAddEnglishCounterW(s_gpuQuery, L"\\GPU Engine(*)\\Utilization Percentage", 0, &c_gEng);
             PdhAddEnglishCounterW(s_gpuQuery, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &c_gDed);
@@ -497,12 +499,30 @@ static void sampleGpu() {
         for (auto& [k, x] : m) mx = (std::max)(mx, x);
         it->second.gpu = (std::min)(mx, 100.0);
     }
+    // NVIDIA: CUDA work is invisible to the counters above, so add NVML's figures as a "CUDA" engine.
+    static std::vector<NvGpu> nv;
+    nvmlRead(nv);
+    std::unordered_map<std::wstring, double> cuda;  // adapter -> %
+    int nvAdapters = 0;
+    for (auto& g : g_sys.gpus) nvAdapters += g.name.rfind(L"NVIDIA", 0) == 0;
+    for (auto& d : nv) {
+        const Gpu* match = nullptr;
+        for (auto& g : g_sys.gpus) if (g.name == d.name) match = &g;
+        if (!match && nvAdapters == 1 && nv.size() == 1)
+            for (auto& g : g_sys.gpus) if (g.name.rfind(L"NVIDIA", 0) == 0) match = &g;
+        if (match) cuda[match->adapter] = d.util;
+        for (auto& [pid, sm] : d.procs) {
+            auto it = g_procs.find(pid);
+            if (it != g_procs.end()) it->second.gpu = (std::max)(it->second.gpu, (double)(std::min)(sm, 100u));
+        }
+    }
     auto mem = [](const wchar_t* n) { return wcsncmp(n, L"luid_", 5) ? std::wstring(n) : std::wstring(n + 5); };
     readArray(c_gDed, [&](const wchar_t* n, double x) { for (auto& g : g_sys.gpus) if (g.adapter == mem(n)) g.dedUsed = (u64)x; });
     readArray(c_gSh, [&](const wchar_t* n, double x) { for (auto& g : g_sys.gpus) if (g.adapter == mem(n)) g.shUsed = (u64)x; });
     g_sys.gpuMax = 0;
     for (auto& g : g_sys.gpus) {
         g.engines = perAdapter[g.adapter];
+        if (auto c = cuda.find(g.adapter); c != cuda.end()) g.engines[L"CUDA"] = c->second;
         g.util = 0;
         for (auto& [k, x] : g.engines) g.util = (std::max)(g.util, (std::min)(x, 100.0));
         for (auto& [k, x] : g.engines) g.engHist[k];  // engines seen once keep a history
