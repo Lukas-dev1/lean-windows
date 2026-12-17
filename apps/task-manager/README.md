@@ -55,6 +55,9 @@ It works without administrator rights. Processes, services and settings that nee
 
 ## How it gets its numbers
 
+Everything is collected on a background thread and handed to the window as a finished snapshot, so a slow refresh never
+freezes the window. Like Task Manager, Aktivitet runs at High priority to stay usable when every core is busy.
+
 | What | Source |
 | --- | --- |
 | Processes, CPU time, memory, I/O, threads, suspended state | `NtQuerySystemInformation(SystemProcessInformation)`, one call per refresh |

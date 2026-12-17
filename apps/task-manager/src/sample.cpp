@@ -15,6 +15,7 @@
 #include <winioctl.h>
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <thread>
 #include <intrin.h>
 
@@ -25,12 +26,19 @@
 #pragma comment(lib, "dwmapi")
 #pragma comment(lib, "ws2_32")
 
+// What the UI shows. Only the UI thread touches these; sampleAdopt() swaps in each new snapshot.
 std::unordered_map<DWORD, Proc> g_procs;
 SysInfo g_sys;
 unsigned g_tick = 0;
-bool g_perfVisible = false;
+std::atomic<bool> g_perfVisible{ false };
 bool g_elevated = false;
 std::unordered_map<DWORD, std::vector<std::wstring>> g_svcByPid;
+
+// The same data while it is being collected. Only the sampler thread touches these (after sampleInit).
+static std::unordered_map<DWORD, Proc> w_procs;
+static SysInfo w_sys;
+static unsigned w_tick = 0;
+static std::unordered_map<DWORD, std::vector<std::wstring>> w_svcByPid;
 
 // The documented SYSTEM_PROCESS_INFORMATION hides most fields; this is the full x64 layout.
 struct SPI {
@@ -69,6 +77,7 @@ static std::unordered_map<std::wstring, std::wstring> s_sidNames;
 static PDH_HQUERY s_query, s_gpuQuery;
 static PDH_HCOUNTER c_perf, c_gEng, c_gDed, c_gSh;
 static int s_iconSize = 0;
+static std::unordered_map<std::wstring, int> s_iconIdx;    // path -> image list index, UI thread only
 
 static u64 nowWall() {
     static LARGE_INTEGER f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return x; }();
@@ -124,23 +133,21 @@ int iconFor(const std::wstring& path) {
         if (g_icons) ImageList_Destroy(g_icons);
         g_icons = ImageList_Create(sz, sz, ILC_COLOR32, 64, 64);
         s_iconSize = sz;
-        for (auto& [k, m] : s_meta) m.icon = -2;
+        s_iconIdx.clear();
         HICON g = nullptr;
         if (SUCCEEDED(LoadIconWithScaleDown(nullptr, IDI_APPLICATION, sz, sz, &g))) { ImageList_AddIcon(g_icons, g); DestroyIcon(g); }
     }
     if (path.empty()) return 0;
-    ProcMeta* m = const_cast<ProcMeta*>(metaFor(path));
-    if (m->icon == -2) {
+    auto [it, fresh] = s_iconIdx.try_emplace(path, 0);
+    if (fresh) {
         HICON hi = nullptr;
         UINT id = 0;
-        m->icon = 0;
         if (PrivateExtractIconsW(path.c_str(), 0, sz, sz, &hi, &id, 1, LR_DEFAULTCOLOR) == 1 && hi) {
-            m->icon = ImageList_AddIcon(g_icons, hi);
+            it->second = (std::max)(0, ImageList_AddIcon(g_icons, hi));
             DestroyIcon(hi);
-            if (m->icon < 0) m->icon = 0;
         }
     }
-    return m->icon;
+    return it->second;
 }
 
 std::wstring userOfProcess(DWORD pid) {
@@ -247,8 +254,8 @@ static BOOL CALLBACK onWindow(HWND h, LPARAM) {
         EnumChildWindows(h, findCore, (LPARAM)&core);
         if (core) GetWindowThreadProcessId(core, &pid);
     }
-    auto it = g_procs.find(pid);
-    if (it != g_procs.end() && !it->second.wnd) {
+    auto it = w_procs.find(pid);
+    if (it != w_procs.end() && !it->second.wnd) {
         it->second.wnd = h;
         it->second.title = title;
         it->second.hung = IsHungAppWindow(h) != 0;
@@ -259,7 +266,7 @@ static BOOL CALLBACK onWindow(HWND h, LPARAM) {
 // ---- static machine info --------------------------------------------------
 
 static void cpuStatic() {
-    SysInfo& s = g_sys;
+    SysInfo& s = w_sys;
     s.ncpu = (int)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     HKEY k;
     if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_READ, &k)) {
@@ -398,6 +405,7 @@ void sampleInit() {
         CloseHandle(tok);
     }
     cpuStatic();
+    g_sys = w_sys;
 }
 
 // PDH (performance counters) costs ~6 MB and a few hundred ms to start, so it is only loaded, on a
@@ -441,23 +449,23 @@ static void readArray(PDH_HCOUNTER c, const std::function<void(const wchar_t*, d
 }
 
 static void sampleDisks(double secs) {
-    if (g_tick % 30 == 1) {  // look for added or removed disks now and then
+    if (w_tick % 30 == 1) {  // look for added or removed disks now and then
         std::vector<Disk> found;
         for (int i = 0; i < 32; i++) {
             HANDLE h = openDisk(i);
             if (h == INVALID_HANDLE_VALUE) continue;
             CloseHandle(h);
-            auto it = std::find_if(g_sys.disks.begin(), g_sys.disks.end(), [&](const Disk& d) { return d.index == i; });
-            if (it != g_sys.disks.end()) { found.push_back(std::move(*it)); continue; }
+            auto it = std::find_if(w_sys.disks.begin(), w_sys.disks.end(), [&](const Disk& d) { return d.index == i; });
+            if (it != w_sys.disks.end()) { found.push_back(std::move(*it)); continue; }
             Disk d;
             d.index = i;
             diskStatic(d);
             found.push_back(std::move(d));
         }
-        g_sys.disks.swap(found);
+        w_sys.disks.swap(found);
     }
-    g_sys.diskMax = 0;
-    for (auto& d : g_sys.disks) {
+    w_sys.diskMax = 0;
+    for (auto& d : w_sys.disks) {
         HANDLE h = openDisk(d.index);
         DISK_PERFORMANCE p{};
         DWORD n;
@@ -477,7 +485,7 @@ static void sampleDisks(double secs) {
         d.hist.push((float)d.active);
         d.rHist.push((float)d.read);
         d.wHist.push((float)d.write);
-        g_sys.diskMax = (std::max)(g_sys.diskMax, d.active);
+        w_sys.diskMax = (std::max)(w_sys.diskMax, d.active);
     }
 }
 
@@ -493,8 +501,8 @@ static void sampleGpu() {
         perPid[pid][et] += x;
     });
     for (auto& [pid, m] : perPid) {
-        auto it = g_procs.find(pid);
-        if (it == g_procs.end()) continue;
+        auto it = w_procs.find(pid);
+        if (it == w_procs.end()) continue;
         double mx = 0;
         for (auto& [k, x] : m) mx = (std::max)(mx, x);
         it->second.gpu = (std::min)(mx, 100.0);
@@ -504,23 +512,23 @@ static void sampleGpu() {
     nvmlRead(nv);
     std::unordered_map<std::wstring, double> cuda;  // adapter -> %
     int nvAdapters = 0;
-    for (auto& g : g_sys.gpus) nvAdapters += g.name.rfind(L"NVIDIA", 0) == 0;
+    for (auto& g : w_sys.gpus) nvAdapters += g.name.rfind(L"NVIDIA", 0) == 0;
     for (auto& d : nv) {
         const Gpu* match = nullptr;
-        for (auto& g : g_sys.gpus) if (g.name == d.name) match = &g;
+        for (auto& g : w_sys.gpus) if (g.name == d.name) match = &g;
         if (!match && nvAdapters == 1 && nv.size() == 1)
-            for (auto& g : g_sys.gpus) if (g.name.rfind(L"NVIDIA", 0) == 0) match = &g;
+            for (auto& g : w_sys.gpus) if (g.name.rfind(L"NVIDIA", 0) == 0) match = &g;
         if (match) cuda[match->adapter] = d.util;
         for (auto& [pid, sm] : d.procs) {
-            auto it = g_procs.find(pid);
-            if (it != g_procs.end()) it->second.gpu = (std::max)(it->second.gpu, (double)(std::min)(sm, 100u));
+            auto it = w_procs.find(pid);
+            if (it != w_procs.end()) it->second.gpu = (std::max)(it->second.gpu, (double)(std::min)(sm, 100u));
         }
     }
     auto mem = [](const wchar_t* n) { return wcsncmp(n, L"luid_", 5) ? std::wstring(n) : std::wstring(n + 5); };
-    readArray(c_gDed, [&](const wchar_t* n, double x) { for (auto& g : g_sys.gpus) if (g.adapter == mem(n)) g.dedUsed = (u64)x; });
-    readArray(c_gSh, [&](const wchar_t* n, double x) { for (auto& g : g_sys.gpus) if (g.adapter == mem(n)) g.shUsed = (u64)x; });
-    g_sys.gpuMax = 0;
-    for (auto& g : g_sys.gpus) {
+    readArray(c_gDed, [&](const wchar_t* n, double x) { for (auto& g : w_sys.gpus) if (g.adapter == mem(n)) g.dedUsed = (u64)x; });
+    readArray(c_gSh, [&](const wchar_t* n, double x) { for (auto& g : w_sys.gpus) if (g.adapter == mem(n)) g.shUsed = (u64)x; });
+    w_sys.gpuMax = 0;
+    for (auto& g : w_sys.gpus) {
         g.engines = perAdapter[g.adapter];
         if (auto c = cuda.find(g.adapter); c != cuda.end()) g.engines[L"CUDA"] = c->second;
         g.util = 0;
@@ -530,7 +538,7 @@ static void sampleGpu() {
         g.hist.push((float)g.util);
         g.dedHist.push((float)g.dedUsed);
         g.shHist.push((float)g.shUsed);
-        g_sys.gpuMax = (std::max)(g_sys.gpuMax, g.util);
+        w_sys.gpuMax = (std::max)(w_sys.gpuMax, g.util);
     }
 }
 
@@ -545,7 +553,7 @@ static void netAddresses() {
     } while (r == ERROR_BUFFER_OVERFLOW);
     if (r) return;
     for (auto* a = (IP_ADAPTER_ADDRESSES*)b.data(); a; a = a->Next) {
-        for (auto& n : g_sys.nets) {
+        for (auto& n : w_sys.nets) {
             if (n.luid != a->Luid.Value) continue;
             n.ipv4.clear(); n.ipv6.clear();
             for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
@@ -565,7 +573,7 @@ static void netRow(const MIB_IF_ROW2& r, double secs, bool& added) {
     if (r.Type != IF_TYPE_ETHERNET_CSMACD && r.Type != IF_TYPE_IEEE80211) return;
     if (r.OperStatus != IfOperStatusUp) return;
     Net* n = nullptr;
-    for (auto& x : g_sys.nets) if (x.luid == r.InterfaceLuid.Value) n = &x;
+    for (auto& x : w_sys.nets) if (x.luid == r.InterfaceLuid.Value) n = &x;
     if (!n) {
         Net x;
         x.luid = r.InterfaceLuid.Value;
@@ -574,8 +582,8 @@ static void netRow(const MIB_IF_ROW2& r, double secs, bool& added) {
         x.wifi = r.Type == IF_TYPE_IEEE80211;
         x.inPrev = r.InOctets;
         x.outPrev = r.OutOctets;
-        g_sys.nets.push_back(std::move(x));
-        n = &g_sys.nets.back();
+        w_sys.nets.push_back(std::move(x));
+        n = &w_sys.nets.back();
         added = true;
     }
     n->in = ratePerSec(n->inPrev, r.InOctets, secs) * 8;
@@ -583,30 +591,30 @@ static void netRow(const MIB_IF_ROW2& r, double secs, bool& added) {
     n->inPrev = r.InOctets;
     n->outPrev = r.OutOctets;
     n->speed = r.ReceiveLinkSpeed;
-    n->seen = g_tick;
+    n->seen = w_tick;
 }
 
 static void sampleNet(double secs) {
     bool added = false;
-    if (g_tick % 30 == 1) {  // the full table is slow (several ms); look for new adapters only now and then
+    if (w_tick % 30 == 1) {  // the full table is slow (several ms); look for new adapters only now and then
         MIB_IF_TABLE2* t = nullptr;
         if (GetIfTable2(&t)) return;
         for (ULONG i = 0; i < t->NumEntries; i++) netRow(t->Table[i], secs, added);
         FreeMibTable(t);
     } else {
-        for (size_t i = 0; i < g_sys.nets.size(); i++) {
+        for (size_t i = 0; i < w_sys.nets.size(); i++) {
             MIB_IF_ROW2 r{};
-            r.InterfaceLuid.Value = g_sys.nets[i].luid;
+            r.InterfaceLuid.Value = w_sys.nets[i].luid;
             if (!GetIfEntry2(&r)) netRow(r, secs, added);
         }
     }
-    g_sys.nets.erase(std::remove_if(g_sys.nets.begin(), g_sys.nets.end(), [](const Net& n) { return n.seen != g_tick; }), g_sys.nets.end());
-    for (auto& n : g_sys.nets) { n.inHist.push((float)n.in); n.outHist.push((float)n.out); }
-    if (added || g_tick % 30 == 0) netAddresses();
+    w_sys.nets.erase(std::remove_if(w_sys.nets.begin(), w_sys.nets.end(), [](const Net& n) { return n.seen != w_tick; }), w_sys.nets.end());
+    for (auto& n : w_sys.nets) { n.inHist.push((float)n.in); n.outHist.push((float)n.out); }
+    if (added || w_tick % 30 == 0) netAddresses();
 }
 
-void sampleRefreshServiceMap() {
-    g_svcByPid.clear();
+static void refreshServiceMap() {
+    w_svcByPid.clear();
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE);
     if (!scm) return;
     DWORD need = 0, count = 0, resume = 0;
@@ -616,18 +624,18 @@ void sampleRefreshServiceMap() {
     if (EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE, b.data(), (DWORD)b.size(), &need, &count, &resume, nullptr)) {
         auto* s = (ENUM_SERVICE_STATUS_PROCESSW*)b.data();
         for (DWORD i = 0; i < count; i++)
-            if (s[i].ServiceStatusProcess.dwProcessId) g_svcByPid[s[i].ServiceStatusProcess.dwProcessId].push_back(s[i].lpDisplayName);
+            if (s[i].ServiceStatusProcess.dwProcessId) w_svcByPid[s[i].ServiceStatusProcess.dwProcessId].push_back(s[i].lpDisplayName);
     }
     CloseServiceHandle(scm);
 }
 
-void sampleNow() {
-    g_tick++;
+static void sampleNow() {
+    w_tick++;
     u64 wall = nowWall();
     double secs = s_lastWall ? (wall - s_lastWall) / 1e7 : 0;
     u64 dWall = s_lastWall ? wall - s_lastWall : 0;
     s_lastWall = wall;
-    SysInfo& s = g_sys;
+    SysInfo& s = w_sys;
 
     // Processes
     ULONG need = 0;
@@ -641,7 +649,7 @@ void sampleNow() {
         for (BYTE* at = s_buf.data();;) {
             auto* e = (SPI*)at;
             DWORD pid = (DWORD)(ULONG_PTR)e->pid;
-            Proc& p = g_procs[pid];
+            Proc& p = w_procs[pid];
             if (p.seen && p.create != (u64)e->create.QuadPart) p = Proc();  // pid was reused
             bool fresh = !p.seen;
             u64 cpuT = (u64)e->kernel.QuadPart + (u64)e->user.QuadPart;
@@ -680,20 +688,20 @@ void sampleNow() {
             bool susp = e->threads > 0;
             for (ULONG i = 0; i < e->threads && susp; i++) susp = th[i].state == 5 && th[i].waitReason == 5;
             p.suspended = susp && pid > 4;
-            p.seen = g_tick;
+            p.seen = w_tick;
             if (pid) { s.procs++; s.threads += (int)e->threads; s.handles += (int)e->handles; }
             if (!e->next) break;
             at += e->next;
         }
     }
-    for (auto it = g_procs.begin(); it != g_procs.end();) it = it->second.seen != g_tick ? g_procs.erase(it) : std::next(it);
+    for (auto it = w_procs.begin(); it != w_procs.end();) it = it->second.seen != w_tick ? w_procs.erase(it) : std::next(it);
     EnumWindows(onWindow, 0);
-    if (newHost || g_tick % 30 == 1) sampleRefreshServiceMap();  // services can also start in an existing host
+    if (newHost || w_tick % 30 == 1) refreshServiceMap();  // services can also start in an existing host
 
     // CPU
     FILETIME fi, fk, fu;
     GetSystemTimes(&fi, &fk, &fu);
-    if (g_tick > 1) s.cpu = systemCpuPercent(ft(fi) - s_sysIdle, ft(fk) - s_sysKernel, ft(fu) - s_sysUser);
+    if (w_tick > 1) s.cpu = systemCpuPercent(ft(fi) - s_sysIdle, ft(fk) - s_sysKernel, ft(fu) - s_sysUser);
     s_sysIdle = ft(fi); s_sysKernel = ft(fk); s_sysUser = ft(fu);
     s.cpuHist.push((float)s.cpu);
     std::vector<SPPI> cores(s.ncpu);
@@ -727,7 +735,7 @@ void sampleNow() {
 
     sampleDisks(secs);
     if (s_pdhState == 2) {
-        if (!s_gpusAdopted) { g_sys.gpus = std::move(s_newGpus); s_gpusAdopted = true; }
+        if (!s_gpusAdopted) { w_sys.gpus = std::move(s_newGpus); s_gpusAdopted = true; }
         PDH_FMT_COUNTERVALUE v;
         if (s_query && !PdhCollectQueryData(s_query) && !PdhGetFormattedCounterValue(c_perf, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, nullptr, &v)
             && v.doubleValue > 0 && s.baseMhz)
@@ -735,4 +743,59 @@ void sampleNow() {
         if (s_gpuQuery) { PdhCollectQueryData(s_gpuQuery); sampleGpu(); }
     }
     sampleNet(secs);
+}
+
+// ---- sampler thread -------------------------------------------------------
+// Sampling takes ~5 ms on an idle machine but hundreds when every core is busy, so it must never
+// run on the UI thread. The sampler publishes a copy; the UI swaps it in when told.
+
+struct Snapshot {
+    std::unordered_map<DWORD, Proc> procs;
+    SysInfo sys;
+    std::unordered_map<DWORD, std::vector<std::wstring>> svc;
+    unsigned tick = 0;
+};
+static std::mutex s_snapLock;
+static Snapshot s_snap;
+static bool s_snapNew = false;
+static HANDLE s_wake;
+
+void sampleStart(HWND notify, UINT msg) {
+    s_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    std::thread([notify, msg] {
+        for (;;) {
+            WaitForSingleObject(s_wake, INFINITE);
+            sampleNow();
+            Snapshot n{ w_procs, w_sys, w_svcByPid, w_tick };
+            {
+                std::lock_guard g(s_snapLock);
+                std::swap(s_snap, n);
+                s_snapNew = true;
+            }
+            PostMessageW(notify, msg, 0, 0);
+        }
+    }).detach();
+}
+
+void sampleRequest() { SetEvent(s_wake); }  // requests made while one is running collapse into one
+
+bool sampleAdopt() {
+    Snapshot n;
+    {
+        std::lock_guard g(s_snapLock);
+        if (!s_snapNew) return false;
+        std::swap(s_snap, n);
+        s_snapNew = false;
+    }
+    for (auto& [pid, p] : n.procs) {  // command lines are read on demand by the UI; keep them
+        auto old = g_procs.find(pid);
+        if (old == g_procs.end() || !old->second.cmdDone || old->second.create != p.create) continue;
+        p.cmdline = std::move(old->second.cmdline);
+        p.cmdDone = true;
+    }
+    g_procs.swap(n.procs);
+    std::swap(g_sys, n.sys);
+    g_svcByPid.swap(n.svc);
+    g_tick = n.tick;
+    return true;
 }
