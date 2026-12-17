@@ -249,7 +249,11 @@ static void wantCounters() {
 static void tick() {
     wantCounters();
     g_perfVisible = g_page == P_PERF && !IsIconic(g_main);
-    sampleNow();
+    sampleRequest();  // answered by WM_APP_SAMPLED
+}
+
+static void onSampled() {
+    if (!sampleAdopt()) return;
     if (IsIconic(g_main) || g_modal) return;  // keep sampling for the graphs, skip the painting
     refreshPage();
     if (g_page != P_PERF) perfUpdate();  // keeps the item list current for when it is opened
@@ -1113,6 +1117,9 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == 1) tick();
         return 0;
+    case WM_APP_SAMPLED:
+        onSampled();
+        return 0;
     case WM_APP_FIRSTSAMPLE:
         tick();
         setTimerSpeed();
@@ -1178,6 +1185,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmdLine, int show) {
     g_themeMode = (int)regInt(L"Theme", 0) % 3;
     g_onTop = regInt(L"OnTop", 0) != 0;
     g_navWide = regInt(L"NavWide", 1) != 0;
+    // Like Task Manager: stay responsive when other programs keep every core busy. Not inherited by children.
+    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
     sampleInit();
 
     HICON icon = LoadIconW(hi, MAKEINTRESOURCEW(IDI_APP));
@@ -1199,6 +1208,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmdLine, int show) {
     }
     setPage(g_page);
     UpdateWindow(h);
+    sampleStart(h, WM_APP_SAMPLED);
     PostMessageW(h, WM_APP_FIRSTSAMPLE, 0, 0);  // paint first, then fill in the numbers
 
     ACCEL acc[] = {
@@ -1223,5 +1233,5 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmdLine, int show) {
         DispatchMessageW(&msg);
     }
     CoUninitialize();
-    return (int)msg.wParam;
+    ExitProcess((UINT)msg.wParam);  // skips static destructors, which the sampler thread may still be using
 }

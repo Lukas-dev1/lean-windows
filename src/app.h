@@ -8,6 +8,7 @@
 #include <map>
 #include <unordered_map>
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <cmath>
 
@@ -77,7 +78,7 @@ void splitRunCommand(const std::wstring& cmd, const std::function<bool(const std
 // ---------------------------------------------------------------------------
 // sample.cpp - collecting process and system data
 // ---------------------------------------------------------------------------
-struct ProcMeta { std::wstring desc, company; int icon = -2; };  // per executable path
+struct ProcMeta { std::wstring desc, company; };  // per executable path
 
 struct Proc {
     DWORD pid = 0, ppid = 0;
@@ -146,14 +147,15 @@ struct SysInfo {
 extern std::unordered_map<DWORD, Proc> g_procs;
 extern SysInfo g_sys;
 extern unsigned g_tick;  // sample counter
-extern bool g_perfVisible;  // the Performance page is showing (enables its extra queries)
+extern std::atomic<bool> g_perfVisible;  // the Performance page is showing (enables its extra queries)
 extern bool g_elevated;
 extern std::unordered_map<DWORD, std::vector<std::wstring>> g_svcByPid;  // display names
 
 void sampleInit();
-void sampleNow();                    // one refresh of everything
+void sampleStart(HWND notify, UINT msg);  // starts the sampler thread; it posts msg after each sample
+void sampleRequest();                // ask for one refresh of everything, returns at once
+bool sampleAdopt();                  // UI thread: make the newest sample the g_ data above
 void sampleWantPdh();                // start loading CPU speed and GPU counters (once, in the background)
-void sampleRefreshServiceMap();
 int iconFor(const std::wstring& path);  // system small image list index
 std::wstring userOfProcess(DWORD pid);
 const std::wstring& commandLineOf(Proc& p);
@@ -271,3 +273,4 @@ void perfThemeChanged();
 #define WM_APP_SERVICEDONE (WM_APP + 1)
 #define WM_APP_SELECTPID   (WM_APP + 2)   // test and "Go to details" hook: wParam pid, lParam page
 #define WM_APP_FIRSTSAMPLE (WM_APP + 3)
+#define WM_APP_SAMPLED     (WM_APP + 4)
