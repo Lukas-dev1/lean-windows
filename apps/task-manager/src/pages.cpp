@@ -166,6 +166,22 @@ static void buildProcesses(std::vector<Row>& rows, const std::vector<ColDef>& co
         putLoad(g, sum, 2, true);
         cats[cat].push_back(std::move(g));
     }
+    // Memory in use that no process owns privately: kernel and driver memory (including GPU drivers), file cache in
+    // use, and pages shared between processes. Task Manager leaves it out, so its rows add up to far less than "in use".
+    if (g_sys.memTotal) {
+        double owned = 0;
+        for (auto& [pid, p] : g_procs) owned += (double)p.privWs;
+        double rest = (double)(g_sys.memTotal - g_sys.memAvail) - owned;
+        if (rest > 0) {
+            Row r = mkRow(2, L"sysmem", nc);
+            r.glyph = 0xE950;  // component
+            r.text[0] = L"Kernel, drivers & shared";
+            r.text[9] = L"Not a process";
+            putLoad(r, { 0, rest, 0, 0 }, 2, true);
+            r.text[2].clear(); r.text[4].clear(); r.text[5].clear();  // only the memory figure applies
+            cats[2].push_back(std::move(r));
+        }
+    }
     for (int c = 0; c < 3; c++) {
         if (cats[c].empty()) continue;
         Row s = mkRow(0, L"s" + std::to_wstring(c), nc);

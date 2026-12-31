@@ -11,6 +11,9 @@ the Processes page, and uses about 2 % of one CPU core while refreshing once a s
 - **Processes**: grouped into *Apps*, *Background processes* and *Windows processes*, like Task Manager. Processes of
   the same program fold into one expandable row, and child rows show window titles. svchost rows name the service they
   host. CPU, memory, disk and (optional) GPU columns are tinted by load, and the header shows the system totals.
+  A *Kernel, drivers & shared* row shows the memory in use that no process owns privately: kernel and driver memory
+  (GPU drivers included), and pages shared between processes. Task Manager leaves it out, which is why its rows add up
+  to far less than the memory in use.
   Optional columns: PID, process name, publisher, type and command line.
 - **Performance**: live 60-second graphs for CPU (overall or one graph per logical processor), memory (with a
   composition bar), each physical disk (active time and transfer rate), each network adapter (send and receive) and
